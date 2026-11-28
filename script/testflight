@@ -3,11 +3,12 @@
 set +x
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[[ $# == 1 && ($1 == --dry-run || $1 == --verify || $1 == --upload-archive || $1 == --internal || $1 == --external || $1 == --notarize) ]] || {
-  echo 'Usage: script/testflight --dry-run|--verify|--upload-archive|--internal|--external|--notarize (macOS)' >&2; exit 1
+[[ $# == 1 && ($1 == --dry-run || $1 == --verify || $1 == --upload-archive || $1 == --internal || $1 == --external || $1 == --sign-download || $1 == --notarize) ]] || {
+  echo 'Usage: script/testflight --dry-run|--verify|--upload-archive|--internal|--external|--sign-download|--notarize' >&2; exit 1
 }
-: "${APP_STORE_KEY:?}" "${APP_STORE_KEY_ID:?}" "${APP_STORE_ISSUER_ID:?}"
-if [[ "$1" == --notarize ]]; then
+direct_download=false
+if [[ "$1" == --sign-download || "$1" == --notarize ]]; then
+  direct_download=true
   [[ "${TESTFLIGHT_PLATFORM:-}" == macOS ]] || { echo 'Developer ID export requires a macOS archive.' >&2; exit 1; }
   APP_STORE_CERTIFICATES=${DEVELOPER_ID_APPLICATION_CERTIFICATE:?Set DEVELOPER_ID_APPLICATION_CERTIFICATE to the base64-encoded Developer ID Application P12}
   APP_STORE_CERTIFICATES_PASSWORD=${DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD:?Set the Developer ID P12 export password}
@@ -37,7 +38,7 @@ case "$platform" in
     ;;
   *) echo "Unknown TestFlight platform: $platform" >&2; exit 1 ;;
 esac
-[[ "$1" == --notarize || -f "$project/project.pbxproj" ]] || { echo "Missing Unity export: $project" >&2; exit 1; }
+[[ "$direct_download" == true || -f "$project/project.pbxproj" ]] || { echo "Missing Unity export: $project" >&2; exit 1; }
 umask 077
 mkdir -p tmp Logs Build/TestFlight
 scratch="$(mktemp -d "$PWD/tmp/testflight.XXXXXX")"
@@ -55,8 +56,11 @@ cleanup() {
   rm -rf "$scratch"
 }
 trap cleanup EXIT
-key="$scratch/AuthKey_${APP_STORE_KEY_ID}.p8"
-ruby .github/testflight.rb write-key "$key"
+if [[ "$1" != --sign-download ]]; then
+  : "${APP_STORE_KEY:?}" "${APP_STORE_KEY_ID:?}" "${APP_STORE_ISSUER_ID:?}"
+  key="$scratch/AuthKey_${APP_STORE_KEY_ID}.p8"
+  ruby .github/testflight.rb write-key "$key"
+fi
 if [[ "$1" != --dry-run ]]; then
   [[ "${RELEASE_VERSION:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "${BUILD_NUMBER:-}" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || {
     echo 'Allocate RELEASE_VERSION and BUILD_NUMBER through the TestFlight workflow.' >&2; exit 1
@@ -64,7 +68,7 @@ if [[ "$1" != --dry-run ]]; then
 fi
 bundle_id=com.mikemcquaid.Infinigame
 archive="Build/TestFlight/$platform.xcarchive"
-if [[ "$1" == --notarize ]]; then
+if [[ "$direct_download" == true ]]; then
   team=$(plutil -extract ApplicationProperties.Team raw "$archive/Info.plist")
 else
   base64 --decode <<<"${profile:?Missing App Store profile}" > "$scratch/profile"
@@ -89,7 +93,7 @@ while read -r existing_keychain; do
   keychains+=("${existing_keychain%\"}")
 done < "$scratch/keychains"
 security list-keychains -d user -s "$keychain" "${keychains[@]}"
-if [[ "$1" == --notarize || "$1" == --upload-archive ]]; then
+if [[ "$direct_download" == true || "$1" == --upload-archive ]]; then
   info="$archive/Info.plist"
   [[ "$(plutil -extract ApplicationProperties.CFBundleVersion raw "$info")" == "$BUILD_NUMBER" &&
      "$(plutil -extract ApplicationProperties.CFBundleShortVersionString raw "$info")" == "$RELEASE_VERSION" &&
@@ -97,17 +101,27 @@ if [[ "$1" == --notarize || "$1" == --upload-archive ]]; then
     echo "The archive does not match $bundle_id $RELEASE_VERSION ($BUILD_NUMBER)." >&2; exit 1
   }
 fi
-if [[ "$1" == --notarize ]]; then
+if [[ "$direct_download" == true ]]; then
   identity=$(security find-identity -v -p codesigning "$keychain" | awk -v team="($team)\"" '
     /"Developer ID Application: / && $NF == team && !found { print $2; found=1 }')
   [[ -n "$identity" ]] || { echo "DEVELOPER_ID_APPLICATION_CERTIFICATE needs a Developer ID Application identity for team $team." >&2; exit 1; }
-  plutil -create xml1 "$scratch/direct.plist"
-  /usr/libexec/PlistBuddy -c 'Add :method string developer-id' -c 'Add :signingStyle string manual' \
-    -c "Add :signingCertificate string $identity" -c "Add :teamID string $team" "$scratch/direct.plist"
   umask 022
-  xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$scratch/direct.plist" -exportPath "$scratch/direct"
-  app="$scratch/direct/Infinigame.app"
+  app="$scratch/Infinigame.app"
+  /usr/bin/ditto "$archive/Products/$(plutil -extract ApplicationProperties.ApplicationPath raw "$info")" "$app"
+  rm -f "$app/Contents/embedded.provisionprofile"
+  # Only the app needs entitlements. Its signature seals the nested code.
+  sign=(--force --sign "$identity" --keychain "$keychain" --timestamp --options runtime)
+  find "$app/Contents/Frameworks" "$app/Contents/PlugIns" -depth ! -type l \
+    \( -name '*.dylib' -o -name '*.bundle' -o -name '*.framework' \) -print0 > "$scratch/nested-code"
+  while IFS= read -r -d '' item; do
+    codesign "${sign[@]}" "$item"
+  done < "$scratch/nested-code"
+  codesign "${sign[@]}" --entitlements "$PWD/.github/macOS.entitlements" "$app"
   codesign --verify --deep --strict "$app"
+  if [[ "$1" == --sign-download ]]; then
+    script/package macOS "$app" --signed
+    exit 0
+  fi
   /usr/bin/ditto -c -k --keepParent "$app" "$scratch/submission.zip"
   auth=(--key "$key" --key-id "$APP_STORE_KEY_ID" --issuer "$APP_STORE_ISSUER_ID")
   result="$scratch/notary.plist"

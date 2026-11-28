@@ -138,7 +138,7 @@ jobs:
           APP_STORE_CERTIFICATES_PASSWORD: ${{ secrets.APP_STORE_CERTIFICATES_PASSWORD }}
           APP_STORE_PROFILE: ${{ secrets.INFINIGAME_APP_STORE_MACOS_PROFILE }}
         run: script/testflight --verify
-      - name: Package the archived Mac app for direct download
+      - name: Sign and verify the Mac download with Developer ID
         id: package
         if: ${{ !cancelled() && steps.verify-mac.outcome != 'skipped' && hashFiles('Build/TestFlight/macOS.xcarchive/Info.plist') != '' }}
         env:
@@ -149,9 +149,9 @@ jobs:
           APP_STORE_KEY: ${{ env.PUBLISH == 'true' && secrets.NOTARIZATION_KEY || '' }}
           APP_STORE_KEY_ID: ${{ env.PUBLISH == 'true' && secrets.NOTARIZATION_KEY_ID || '' }}
           APP_STORE_ISSUER_ID: ${{ env.PUBLISH == 'true' && secrets.NOTARIZATION_ISSUER_ID || '' }}
-          DEVELOPER_ID_APPLICATION_CERTIFICATE: ${{ env.PUBLISH == 'true' && secrets.DEVELOPER_ID_APPLICATION_CERTIFICATE || '' }}
-          DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD: ${{ env.PUBLISH == 'true' && secrets.DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD || '' }}
-        run: bash .github/package-desktop macOS Build/TestFlight/macOS.xcarchive/Products/Applications/Infinigame.app
+          DEVELOPER_ID_APPLICATION_CERTIFICATE: ${{ secrets.DEVELOPER_ID_APPLICATION_CERTIFICATE }}
+          DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD }}
+        run: bash .github/package-desktop macOS
       - name: Upload the Mac download
         id: download-mac
         if: ${{ !cancelled() && env.PUBLISH == 'true' && steps.package.outcome == 'success' && steps.package.outputs.path != '' }}

@@ -1,7 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
-if [[ "$PUBLISH" != true ]]; then exec script/package "$@"; fi
+if [[ "$PUBLISH" != true ]]; then
+  if [[ "$1" == macOS ]]; then exec script/testflight --sign-download; fi
+  exec script/package "$@"
+fi
 
 name="Infinigame-$1"
 version=$(awk '/^  bundleVersion:/ {print $2}' ProjectSettings/ProjectSettings.asset)
