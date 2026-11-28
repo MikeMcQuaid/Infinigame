@@ -79,6 +79,14 @@ namespace Infinigame.Tests
             Assert.AreEqual(0, front.alienShips);
             Assert.IsFalse(front.shipyard, "Support does not create another factory");
         }
+        [TestCase(0)] [TestCase(120)]
+        public void AShipyardReplacesItsLastEscort(float enemies)
+        {
+            var front = War.Create(3, 1, 0);
+            front.shipyard = true; front.ships = 0; front.alienShips = enemies;
+            War.Step(front, 180);
+            Assert.GreaterOrEqual(front.ships, 1);
+        }
         [Test] public void StalkersCloseIntoEmergencyFistRange()
         {
             var body = new BodyDescriptor { kind = BodyKind.Rock, radius = 1000 };

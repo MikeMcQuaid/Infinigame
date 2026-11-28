@@ -38,7 +38,14 @@ namespace Infinigame
         readonly List<(Creature, NodeId, int)> members = new List<(Creature, NodeId, int)>();
 
         readonly List<Matrix4x4> poses = new List<Matrix4x4>();
-        readonly List<(Creature kind, Matrix4x4 pose, float fall, float rest, float when)> remains = new List<(Creature, Matrix4x4, float, float, float)>();
+        sealed class Carcass
+        {
+            public Creature kind;
+            public Matrix4x4 pose;
+            public float floor, height, speed, rest, when;
+        }
+        readonly List<Carcass> remains = new List<Carcass>();
+        Blast[] terrain;
         public int RemainsCount => remains.Count;
 
         public bool Strike(float3 from, float3 travel, float radius = 0)
@@ -52,7 +59,8 @@ namespace Infinigame
                 hit = true;
                 float floor = body.GroundRadius(math.normalizesafe(animal.foot));
                 if (remains.Count == 64) remains.RemoveAt(0);
-                remains.Add((members[i].Item1, poses[i], math.max(0, math.length(animal.foot) - floor), animal.girth * 0.32f, Time.time));
+                remains.Add(new Carcass { kind = members[i].Item1, pose = poses[i], floor = floor, height = math.length(animal.foot),
+                    rest = animal.girth * 0.32f, when = Time.time });
             }
             return hit;
         }
@@ -200,7 +208,11 @@ namespace Infinigame
                     float age = Time.time - fallen.when;
                     float tip = Mathf.SmoothStep(0, 1, age / 0.85f);
                     Vector3 foot = fallen.pose.GetColumn(3);
-                    float drop = Mathf.Min(fallen.fall, 4.9f * age * age);
+                    if (terrain != body.blasts) fallen.floor = body.GroundRadius(foot.normalized);
+                    fallen.speed += 9.8f * Time.deltaTime;
+                    fallen.height = Mathf.Max(fallen.floor, fallen.height - fallen.speed * Time.deltaTime);
+                    if (fallen.height == fallen.floor) fallen.speed = 0;
+                    float drop = foot.magnitude - fallen.height;
                     var pose = Matrix4x4.Translate(foot.normalized * (fallen.rest * tip - drop)) * fallen.pose * Matrix4x4.Rotate(Quaternion.Euler(0, 0, 86 * tip));
                     kind.bodies.Add(pose);
                     if (kind.legs != null) foreach (var leg in kind.legs) leg.Add(pose);
@@ -217,6 +229,7 @@ namespace Infinigame
                 if (kind.lights != null) kind.bodies.Draw(kind.lights, kind.glow, false, bounds);
                 if (Wildlife.IsBird(kind.creature) || kind.creature == Creature.Butterfly) wings.Draw(kind.creature == Creature.Butterfly ? butterflyWing : wing, kind.material, true, bounds);
             }
+            terrain = body.blasts;
         }
 
         bool InView(float3 centre, float radius)

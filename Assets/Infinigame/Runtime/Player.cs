@@ -51,19 +51,20 @@ namespace Infinigame
         public void Calibrate() { tracked = headingTracked = false; }
         MachineMotion motion;
         GameObject[] armour;
-        GameObject[] outside;
+        Transform exterior;
+        float printAge = Effects.PrintTime;
         Cockpit cockpit;
         public Cockpit Cockpit => cockpit;
         // how far the last shots have thrown the aim up, in degrees
         float pitch, punch;
         Vector3 feetForward;
         bool chase, submerged, recall, detected;
-        float standing = 1, lastRubblePunch = -1;
-        int diggingHand;
-        public void PunchRubble(int hand)
+        float standing = 1, lastPunch = -1;
+        public int PunchHand { get; private set; }
+        public void Punch(int hand)
         {
-            diggingHand = hand;
-            lastRubblePunch = Time.time;
+            PunchHand = hand;
+            lastPunch = Time.time;
         }
         float3 climbOffset;
         Transform exhaust, engines, packLights, chestLights;
@@ -189,7 +190,8 @@ namespace Infinigame
             view.nearClipPlane = 0.1f;
             view.farClipPlane = 2500000f;
             model = Models.Ship();
-            landingGear = model.Find("Exterior/Landing gear");
+            exterior = model.Find("Exterior");
+            landingGear = exterior.Find("Landing gear");
             traveller = Models.Traveller();
             motion = traveller.gameObject.AddComponent<MachineMotion>();
             fists[0] = traveller.Find("Torso/Left arm/Elbow/Gauntlet");
@@ -203,7 +205,7 @@ namespace Infinigame
             exhaust = new GameObject("Suit jets").transform;
             exhaust.SetParent(pack, false);
             engines = new GameObject("Main drive plumes").transform;
-            engines.SetParent(model.Find("Exterior"), false);
+            engines.SetParent(exterior, false);
             foreach (float side in new[] { -1f, 1f })
             {
                 Shapes.Flame(exhaust, new Vector3(side * 0.18f, -0.3f, -0.27f), new Vector3(0, -0.97f, -0.24f).normalized, 0.82f, 0.12f);
@@ -211,7 +213,6 @@ namespace Infinigame
             }
             missilePort = pack.Find("Missile port");
             // from the pilot's seat the cockpit stands in for the hull round it
-            outside = new[] { model.Find("Exterior").gameObject };
             cockpit = model.Find("Cockpit").GetComponent<Cockpit>();
         }
 
@@ -227,6 +228,8 @@ namespace Infinigame
 
         public void Spawn()
         {
+            printAge = Effects.PrintTime;
+            exterior.localPosition = Vector3.zero;
             climbOffset = float3.zero;
             standing = game.Buried ? 0 : 1;
             if (game.Buried) chase = false;
@@ -242,7 +245,12 @@ namespace Infinigame
         }
 
         // Stands the ship on the ground at a spot on the reference body, as when it is won back.
-        public void Park(float3 at) => ship = Ship.Spawn(Body, at, math.normalize(math.cross(at, new float3(0.2f, 0.9f, 0.4f))));
+        public void Park(float3 at, bool print = false)
+        {
+            ship = Ship.Spawn(Body, at, math.normalize(math.cross(at, new float3(0.2f, 0.9f, 0.4f))));
+            printAge = print ? 0 : Effects.PrintTime;
+            exterior.localPosition = Vector3.zero;
+        }
 
         // Takes up a weapon that has just been won.
         public void Wield(Gear gear)
@@ -617,6 +625,17 @@ namespace Infinigame
 
             // everything is drawn relative to the scene's origin, which out in space rides with the player
             model.SetPositionAndRotation(ship.position - system.Anchor, ship.rotation);
+            if (printAge < Effects.PrintTime)
+            {
+                printAge = Mathf.Min(Effects.PrintTime, printAge + frame);
+                float depth = Mathf.SmoothStep(3.2f, 0, printAge / Effects.PrintTime);
+                // The hull starts below the bed. Keep the pilot's eyes above the deck.
+                float cockpitDepth = Mathf.Min(0.8f, depth);
+                model.position -= model.up * cockpitDepth;
+                exterior.localPosition = Vector3.down * (depth - cockpitDepth);
+                if (ship.landed) game.Effects.PrintLayer(ship.position - (float3)model.up * (Ship.Clearance - 0.15f),
+                    ship.rotation, printAge, frame, 3.9f, 3.6f);
+            }
             bool wheelsDown = ship.landed || flying && Body.kind == BodyKind.Rock && Altitude < 15
                 && (landing || math.dot(ship.velocity, math.normalizesafe(ship.position)) < -0.5f);
             gearExtension = Mathf.MoveTowards(gearExtension, wheelsDown ? 1 : 0, frame * 1.6f);
@@ -664,8 +683,8 @@ namespace Infinigame
                 pack.gameObject.SetActive(!DeviceControls.VR && (Has(Gear.Thrusters) || launcher));
                 missilePort.gameObject.SetActive(launcher);
                 exhaust.gameObject.SetActive(firingJets && energy > 0 && !walker.grounded);
-                motion.strikingHand = crouch > 0 ? diggingHand : 1;
-                motion.strike = crouch > 0 ? math.saturate(1 - (Time.time - lastRubblePunch) / 0.35f) : Weapon.melee ? math.saturate(1 - (Time.time - game.Battle.Fired) / 0.35f) : 0;
+                motion.strikingHand = PunchHand;
+                motion.strike = crouch > 0 || Weapon.melee ? math.saturate(1 - (Time.time - lastPunch) / 0.35f) : 0;
                 motion.recoil = math.saturate(1 - (Time.time - HurtAt) / 0.4f);
                 motion.weapon = Powered ? Arm : 0;
                 motion.aimPitch = pitch + punch;
@@ -675,7 +694,7 @@ namespace Infinigame
             }
             else if (flying) feetForward = Vector3.zero;
             // until it is won back the ship is not there to be seen
-            foreach (var part in outside) part.SetActive(!Seated && (ShipOverhead || Has(Gear.Ship)));
+            exterior.gameObject.SetActive(!Seated && (ShipOverhead || Has(Gear.Ship)));
             engines.gameObject.SetActive(flying && !ship.landed && math.dot(ship.velocity, math.rotate(ship.rotation, new float3(0, 0, 1))) > 0.5f && (c.move.y > 0.03f || Autopilot || game.Fall.active));
             cockpit.gameObject.SetActive(Seated);
             if (Seated)

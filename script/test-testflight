@@ -374,7 +374,11 @@ grep -q 'Mac Installer Distribution.*ABCDEFGHIJ' "$scratch/run.log"
 test ! -e "$scratch/calls"
 test ! -e "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$uuid.provisionprofile"
 archived="$scratch/Build/TestFlight/macOS.xcarchive/Products/Applications/Infinigame.app/Contents"
-mkdir -p "$archived/Frameworks" "$archived/PlugIns/Burst Plugin.bundle"
+mkdir -p "$archived/Frameworks" "$archived/PlugIns/Burst Plugin.bundle" "$archived/Resources" "$scratch/Assets/Infinigame"
+plutil -create xml1 "$archived/Info.plist"
+cp Assets/Infinigame/Icon.png "$scratch/Assets/Infinigame/"
+cp script/lib/mac-icon "$scratch/script/"
+(cd "$scratch" && script/mac-icon "$archived")
 touch "$archived/embedded.provisionprofile" "$archived/Frameworks/UnityPlayer.dylib" "$archived/PlugIns/Burst Plugin.bundle/inner.dylib"
 echo app-store > "$archived/signature"
 for failure in missing-developer-id nested signature rejected gatekeeper none; do
@@ -393,6 +397,14 @@ for failure in missing-developer-id nested signature rejected gatekeeper none; d
 done
 [[ -f "$archived/embedded.provisionprofile" && "$(cat "$archived/signature")" == app-store && ! -s "$archived/Frameworks/UnityPlayer.dylib" ]]
 unzip -p "$scratch/Build/Infinigame-macOS.zip" Infinigame/Infinigame.app/Contents/signature | grep -qx developer-id
+unzip -p "$scratch/Build/Infinigame-macOS.zip" Infinigame/Infinigame.app/Contents/Info.plist > "$scratch/icon.plist"
+icon=$(plutil -extract CFBundleIconFile raw "$scratch/icon.plist")
+unzip -p "$scratch/Build/Infinigame-macOS.zip" "Infinigame/Infinigame.app/Contents/Resources/$icon" > "$scratch/download.icns"
+iconutil -c iconset "$scratch/download.icns" -o "$scratch/download.iconset"
+test -s "$scratch/download.iconset/icon_32x32@2x.png"
+sips -s format tga "$scratch/download.iconset/icon_512x512@2x.png" --out "$scratch/download.tga" >/dev/null
+sips -s format tga Assets/Infinigame/Icon.png --out "$scratch/ios.tga" >/dev/null
+cmp "$scratch/ios.tga" "$scratch/download.tga"
 unzip -Z1 "$scratch/Build/Infinigame-macOS.zip" | grep -Fx 'Infinigame/Infinigame.app/Contents/ticket'
 (
   cd "$scratch"

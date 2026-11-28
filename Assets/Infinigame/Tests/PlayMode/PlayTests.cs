@@ -1514,6 +1514,7 @@ namespace Infinigame.Tests
             Assert.Less(Vector3.Distance(fist.TransformPoint(new Vector3(0, 0, 0.22f)), game.GetComponent<Arms>().Muzzle(Player.Weapon).position), 0.02f);
             yield return Press(new Controls { fire = true });
             Assert.Greater(game.Battle.Fired, 0);
+            Assert.Less(Vector3.Distance(Player.fists[0].TransformPoint(0, 0, 0.22f), game.GetComponent<Arms>().Muzzle(Player.Weapon).position), 0.02f);
             Player.flying = true;
             yield return null;
             Assert.IsFalse(fist.gameObject.activeInHierarchy);

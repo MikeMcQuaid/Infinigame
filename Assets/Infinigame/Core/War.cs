@@ -80,11 +80,13 @@ namespace Infinigame.Core
                         front.dogs = math.max(0, friendly + dt * (assembly - math.min(assembly * 0.65f, hostile * 0.0008f * pressure)));
                     }
                 }
-                if (front.alienShips > 0)
+                if (front.alienShips > 0 || front.shipyard)
                 {
                     float hostile = front.alienShips, friendly = front.ships;
                     front.alienShips = math.max(0, hostile + dt * (hostile * growth * (1 - hostile / 800) - friendly * 0.08f));
-                    front.ships = math.max(0, friendly + dt * ((front.shipyard ? math.max(1, friendly) * 0.02f : 0) - hostile * 0.002f * pressure));
+                    float assembly = front.shipyard ? math.max(1, friendly) * 0.02f : 0;
+                    float losses = hostile * 0.002f * pressure;
+                    front.ships = math.max(0, friendly + dt * (assembly - (front.shipyard ? math.min(losses, assembly * 0.65f) : losses)));
                     if (!front.shipyard && friendly <= 0) front.alienShips = math.max(1, front.alienShips);
                     else if (front.alienShips < 0.5f) front.alienShips = 0;
                 }

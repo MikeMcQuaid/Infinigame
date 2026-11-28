@@ -140,6 +140,12 @@ namespace Infinigame.Tests
             yield return Press(new Controls { confirm = true });
             Assert.IsTrue(Player.flying && Player.ship.landed);
             Assert.Less(math.distance(Player.ship.position, at), 5);
+            var exterior = GameObject.Find("Ship").transform.Find("Exterior");
+            float HullHeight() => math.dot((float3)exterior.position + Solar.Anchor - Player.ship.position, math.normalize(at));
+            yield return null;
+            Assert.Less(HullHeight(), -1.5f, "The replacement hull begins underneath its berth");
+            Assert.Greater(math.dot((float3)Camera.main.transform.position + Solar.Anchor - at, math.normalize(at)), 0.5f);
+            yield return Until(() => HullHeight() >= -0.02f);
         }
 
         [UnityTest] public IEnumerator ShipyardImmediatelyLaunchesOneFollowingEscort()

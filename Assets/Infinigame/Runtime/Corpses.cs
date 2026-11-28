@@ -82,7 +82,7 @@ namespace Infinigame
                 {
                     var world = game.System.ReferenceBody;
                     body.terrain = world.blasts; body.rooms = game.Outpost.GeometryVersion;
-                    if (!Supported(body, world)) { body.asleep = false; body.age = body.still = body.supported = 0; }
+                    if (body.joints.GroundMoved(world) || !Supported(body, world)) { body.asleep = false; body.age = body.still = body.supported = 0; }
                 }
                 if (!local || !changedWorld && body.asleep && math.all(body.anchor == game.System.Anchor)) continue;
                 body.anchor = game.System.Anchor;

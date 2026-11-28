@@ -162,6 +162,17 @@ namespace Infinigame.Tests
             Assert.IsTrue(wildlife.Strike(centre, float3.zero));
             Assert.IsFalse(wildlife.Strike(centre, float3.zero));
             Assert.Greater(wildlife.RemainsCount, 0);
+            yield return new WaitForSeconds(1);
+            Solar.Bodies[Home].Dig(grazer.foot, 22);
+            var floor = Body.GroundRadius(math.normalize(grazer.foot));
+            Assert.Less(floor, math.length(grazer.foot) - 2);
+            yield return new WaitForSeconds(2);
+            var kinds = (System.Array)typeof(Creatures).GetField("kinds", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(wildlife);
+            var kind = kinds.Cast<object>().Single(k => (Creature)k.GetType().GetField("creature").GetValue(k) == Creature.Grazer);
+            var bodies = (Instances)kind.GetType().GetField("bodies").GetValue(kind);
+            var drawn = (Matrix4x4[])typeof(Instances).GetField("matrices", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(bodies);
+            Vector3 foot = drawn[bodies.Count - 1].GetColumn(3);
+            Assert.AreEqual(floor + grazer.girth * 0.32f, foot.magnitude, 0.1f, "The fallen grazer should settle onto the new crater floor");
         }
 
         [UnityTest] public IEnumerator WristConstructionReturnsHomeOnlyWhenTheFactoryIsBuilt()
@@ -364,6 +375,72 @@ namespace Infinigame.Tests
             Assert.IsTrue(plates.All(part => !part.gameObject.activeInHierarchy));
         }
 
+        [UnityTest] public IEnumerator HeldPunchesAlternateTheVisibleSuitArms()
+        {
+            float3 land = Body.FindLanding(111);
+            Stand(land, World(land));
+            Player.Wield(Gear.Suit);
+            var motion = Player.fists[1].GetComponentInParent<MachineMotion>();
+            int previous = -1;
+            input.fire = true;
+            for (int punch = 0; punch < 4; punch++)
+            {
+                float last = game.Battle.Fired;
+                yield return Until(() => game.Battle.Fired != last);
+                yield return null;
+                Assert.AreNotEqual(previous, motion.strikingHand, "Two successive punches used the same arm");
+                previous = motion.strikingHand;
+            }
+            input.fire = false;
+        }
+
+        [UnityTest] public IEnumerator WristModulesRetractAndDeployDuringAQuickSwap()
+        {
+            var modules = Player.fists[1].Find("Wrist weapons");
+            var beam = modules.Find("Gauntlet beam");
+            var rail = modules.Find("Rail gauntlet");
+            float original = Time.captureDeltaTime;
+            try
+            {
+                Time.captureDeltaTime = 1f / 60;
+                Player.Wield(Gear.Beams);
+                yield return new WaitForSeconds(0.3f);
+                var extended = beam.localPosition;
+                Player.Wield(Gear.Rail);
+                yield return null; yield return null;
+                Assert.IsTrue(beam.gameObject.activeInHierarchy && beam.localPosition != extended);
+                Assert.IsTrue(rail.gameObject.activeInHierarchy && rail.localPosition != extended);
+                Player.Wield(Gear.Beams);
+                yield return new WaitForSeconds(0.25f);
+                Assert.AreEqual(extended, beam.localPosition);
+                Assert.IsFalse(rail.gameObject.activeSelf);
+            }
+            finally { Time.captureDeltaTime = original; }
+        }
+
+        [UnityTest] public IEnumerator TreesStayOnTheFloorOfANewCrater()
+        {
+            var scatter = Solar.Bodies[Home].GetComponent<Scatter>();
+            var seen = new System.Collections.Generic.List<Scannable>();
+            float3 up = Body.FindLanding(111);
+            Stand(up, World(up));
+            yield return Until(() => {
+                seen.Clear(); scatter.Collect(Player.Position, seen);
+                return seen.Any(s => s.name == "conifer tree");
+            });
+            var tree = seen.First(s => s.name == "conifer tree");
+            up = math.normalize(tree.foot);
+            foreach (int radius in new[] { 3, 22, 12 })
+            {
+                Solar.Bodies[Home].Dig(tree.foot, radius);
+                float floor = Body.GroundRadius(up);
+                Assert.Less(floor, math.length(tree.foot) - 0.5f);
+                seen.Clear(); scatter.Collect(tree.foot, seen);
+                tree = seen.Single(s => s.name == "conifer tree" && math.distance(math.normalize(s.foot), up) < 0.00001f);
+                Assert.AreEqual(floor - 0.1f, math.length(tree.foot), 0.08f);
+            }
+        }
+
         [UnityTest] public IEnumerator SuitWeaponsAimFromDistinctRightWristPorts()
         {
             var sight = game.Battle.transform.Find("Targeting laser").GetComponent<LineRenderer>();
@@ -401,7 +478,7 @@ namespace Infinigame.Tests
                 Assert.Less(Vector3.Distance(game.GetComponent<Arms>().Muzzle(Player.Weapon).position, port.position), 0.012f);
             }
             Player.Wield(Gear.Suit);
-            yield return Until(() => !sight.enabled);
+            yield return Until(() => !wrist.Find("Wrist weapons").Cast<Transform>().Any(part => part.gameObject.activeInHierarchy));
             yield return null;
             Assert.IsFalse(sight.enabled);
             Assert.IsFalse(wrist.Find("Wrist weapons").Cast<Transform>().Any(part => part.gameObject.activeInHierarchy));
@@ -577,7 +654,7 @@ namespace Infinigame.Tests
         }
         [UnityTest] public IEnumerator ASingleEscortCrossesWaterAndKeepsItsDistance()
         {
-            game.Jump(Campaign.ThirdBurrow); yield return null;
+            game.Jump(Campaign.ThirdBurrow);
             var random = new Unity.Mathematics.Random(491u);
             float3 land = math.normalize(Player.Position), sea = land;
             for (int i = 0; i < 512 && Body.GroundRadius(sea) >= Body.SeaRadius - 4; i++) sea = random.NextFloat3Direction();
@@ -620,6 +697,11 @@ namespace Infinigame.Tests
             Assert.IsNull(GameObject.Find("Robodog escort"));
             Assert.IsNull(game.Frontier.FollowingDog);
             Assert.AreEqual(1, Object.FindObjectsByType<Transform>().Count(t => t.name == "Fleet escort"));
+            Player.flying = false;
+            for (int i = 0; i < 120; i++) step(1f / 30);
+            yield return null;
+            Assert.IsNotNull(game.Frontier.FollowingDog, "The assigned dog should return on landing");
+            Assert.IsNull(GameObject.Find("Fleet escort"));
         }
 
         [UnityTest] public IEnumerator IndexPackWaitsOutsideAnOccupiedBurrow()
@@ -628,6 +710,9 @@ namespace Infinigame.Tests
             Player.walker.position = game.Outpost.Place(game.Outpost.Rooms.entrance);
             yield return Press(new Controls { systemView = true });
             yield return ClickText("SUMMARY");
+            Assert.IsTrue(game.Escorts.pack, "A factory assigns one dog for the third burrow");
+            yield return ClickText("DISMISS ROBODOG");
+            Assert.IsFalse(game.Escorts.pack);
             yield return ClickText("CALL ROBODOG");
             Assert.IsTrue(game.Escorts.pack);
             yield return Press(new Controls { systemView = true });

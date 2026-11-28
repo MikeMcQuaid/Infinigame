@@ -240,6 +240,20 @@ namespace Infinigame
                 colour = new float3(0.3f, 3, 5), electrical = true, life = 0.1f, width = 0.015f, streak = 0.08f });
         }
 
+        public const float PrintTime = 1.5f;
+        public void PrintLayer(float3 bed, Quaternion pad, float age, float dt, float width, float length)
+        {
+            if ((int)(age * 30) == (int)((age - dt) * 30) || math.distancesq(bed, game.Player.Position) > 250 * 250) return;
+            float sweep = Mathf.PingPong(age * 3, 2) - 1;
+            float3 centre = bed + (float3)(pad * Vector3.forward) * sweep * length;
+            float3 halfWidth = pad * Vector3.right * width, up = pad * Vector3.up;
+            for (int i = 0; i < 9; i++)
+                Add(new Spark { position = centre + halfWidth * ((i + rnd.NextFloat()) * 2 / 9 - 1),
+                    velocity = up * rnd.NextFloat(0.4f, 1.3f) + rnd.NextFloat3Direction() * 0.25f,
+                    colour = new float3(0.12f, 0.85f, 1.25f), electrical = true,
+                    life = rnd.NextFloat(0.12f, 0.22f), width = 0.025f, streak = 0.045f, hides = 0.85f });
+        }
+
         // A nuclear blast: a blinding flash, a fireball, a stem and a rolling cap that rise along up,
         // a ring racing out along the ground, lasting many seconds. size is the fireball's radius in
         // metres (about 100).

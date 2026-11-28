@@ -119,14 +119,14 @@ namespace Infinigame
                     }
                     if (i == strikingHand)
                     {
-                        shoulder *= Quaternion.Euler(-strike * 40, 0, -strike * 12);
+                        shoulder *= Quaternion.Euler(-strike * 40, 0, -side * strike * 12);
                         elbow *= Quaternion.Euler(strike * 48, 0, 0);
                     }
                     float blend = 1 - Mathf.Exp(-16 * Time.deltaTime);
                     arms[i].localRotation = Quaternion.Slerp(arms[i].localRotation, shoulder, blend);
                     elbows[i].localRotation = Quaternion.Slerp(elbows[i].localRotation, elbow, blend);
                 }
-                torso.localRotation = Quaternion.AngleAxis(waistYaw, Vector3.up) * Quaternion.Euler(recoil * 16 + crouch * 22, strike * 18, recoil * 9);
+                torso.localRotation = Quaternion.AngleAxis(waistYaw, Vector3.up) * Quaternion.Euler(recoil * 16 + crouch * 22, (strikingHand == 0 ? -18 : 18) * strike, recoil * 9);
                 if (trackedGloves != null && DeviceControls.VR)
                     for (int i = 0; i < arms.Length; i++)
                     {

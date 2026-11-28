@@ -1,0 +1,25 @@
+#!/bin/bash
+# Bake every Finder and Dock size from the same artwork as the iOS app.
+set -euo pipefail
+source_icon=Assets/Infinigame/Icon.png
+scratch=$(mktemp -d Build/.mac-icon.XXXXXX)
+trap 'rm -rf "$scratch"' EXIT
+iconset="$scratch/Infinigame.iconset"
+mkdir "$iconset"
+for points in 16 32 128 256 512; do
+  for scale in 1 2; do
+    suffix=""
+    if [[ "$scale" == 2 ]]; then suffix="@2x"; fi
+    pixels=$((points * scale))
+    image="$iconset/icon_${points}x${points}${suffix}.png"
+    if [[ "$pixels" == 1024 ]]; then
+      cp "$source_icon" "$image"
+    else
+      sips -z "$pixels" "$pixels" "$source_icon" --out "$image" >/dev/null
+    fi
+  done
+done
+iconutil -c icns "$iconset" -o "$scratch/PlayerIcon.icns"
+cp "$scratch/PlayerIcon.icns" "$1/Resources/PlayerIcon.icns"
+plutil -replace CFBundleIconFile -string PlayerIcon.icns "$1/Info.plist"
+mv -f "$scratch/PlayerIcon.icns" Build/mac-player-icon.icns

@@ -568,7 +568,7 @@ namespace Infinigame
                 Player.walker = Walker.Spawn(System.ReferenceBody, math.normalizesafe(workshop), forward);
                 if (Player.Has(Gear.Ship))
                 {
-                    Player.Park(yard ? factory.site : workshop + forward * 8);
+                    Player.Park(yard ? factory.site : workshop + forward * 8, yard && Dead);
                     if (yard) Player.ship.rotation = Quaternion.FromToRotation(Vector3.up, up);
                     Player.flying = lostShip && yard;
                 }
@@ -778,7 +778,7 @@ namespace Infinigame
                         for (int hand = 0; hand < Digs; hand++)
                             if ((hits & (1 << hand)) != 0)
                             {
-                                Player.PunchRubble(hand);
+                                Player.Punch(hand);
                                 dugHands |= 1 << hand;
                                 if (burial != null) burial.GetChild(hand).gameObject.SetActive(false);
                                 Dug++;
@@ -1370,6 +1370,7 @@ namespace Infinigame
             save.fall = new Moonfall();
             save.colonies.Clear();
             save.escorts.pack = false;
+            save.escorts.packWorld = -1;
             save.ruins.Clear();
             save.talk.Clear();
             save.wording.Clear();

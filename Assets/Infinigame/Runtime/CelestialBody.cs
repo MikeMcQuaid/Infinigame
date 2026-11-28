@@ -32,6 +32,7 @@ namespace Infinigame
         // Whether the player is in this body's frame. Set by SolarSystem. Only that body has haze,
         // plants and animals close enough to matter.
         [NonSerialized] public bool IsReference;
+        public event Action<Blast> GroundChanged;
 
         readonly Dictionary<NodeId, Patch> patches = new Dictionary<NodeId, Patch>();
         readonly List<NodeId> draw = new List<NodeId>(), wanted = new List<NodeId>(), scratch = new List<NodeId>();
@@ -274,11 +275,23 @@ namespace Infinigame
             var before = Descriptor.blasts;
             blast(Descriptor);
             if (Descriptor.blasts == before) return;
-            var left = Descriptor.blasts[^1];
+            var after = Descriptor.blasts;
+            if (before.Length == after.Length)
+            {
+                int removed = 0;
+                while (removed < before.Length - 1 && before[removed].Equals(after[removed])) removed++;
+                RefreshGround(before[removed], false);
+            }
+            RefreshGround(after[^1], true);
+        }
+
+        void RefreshGround(Blast left, bool damage)
+        {
             foreach (var pair in patches)
                 if (Reaches(pair.Key, left.crater.xyz, TerrainNoise.Reach(left)))
                     pair.Value.stale = true;
-            if (TryGetComponent(out Scatter scatter)) scatter.Clear(left.crater);
+            if (TryGetComponent(out Scatter scatter)) scatter.Clear(left, damage);
+            GroundChanged?.Invoke(left);
         }
 
         void Release(Patch patch)

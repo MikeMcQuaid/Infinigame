@@ -42,11 +42,17 @@ namespace Infinigame.Editor
             if (target == BuildTarget.StandaloneOSX)
             {
                 string info = Path.GetFullPath(Path.Combine(contents, "Info.plist"));
+                Run("script/lib/mac-icon", contents);
                 Run("script/build-number", info);
                 foreach (string key in new[] { "NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription" })
                     Run("/usr/bin/defaults", "write", info, key, "-string", "Speak to your robot companion using local dictation.");
                 Run("/bin/chmod", "644", info);
-                if (macApp) Run("/usr/bin/codesign", "--force", "--deep", "--sign", "-", path);
+                if (macApp)
+                {
+                    Run("/usr/bin/codesign", "--force", "--deep", "--sign", "-", path);
+                    // Finder caches the icon across in-place builds until the bundle changes.
+                    Run("/usr/bin/touch", path);
+                }
             }
             if (target == BuildTarget.StandaloneWindows64)
             {

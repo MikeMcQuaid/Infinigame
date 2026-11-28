@@ -40,7 +40,8 @@ namespace Infinigame
         }
         readonly List<Unit> units = new List<Unit>();
         Front PackFactory => Local.factory && Local.dogs >= 1 ? Local
-            : game.Presence.fronts.Find(front => front.world == game.System.Reference && front.factory && front.dogs >= 1);
+            : game.Presence.fronts.Find(front => front.world == game.System.Reference && front.factory && front.dogs >= 1)
+                ?? (game.Player.Has(Gear.Ship) ? game.Presence.fronts.Find(front => front.shipyard && front.dogs >= 1) : null);
         bool UnfinishedBurrows => game.Stage >= Campaign.ThirdBurrow && game.Stage < Campaign.Citadel && game.Stage != Campaign.Recovery && game.Outpost.World == game.System.Reference && !game.Outpost.Fallen;
         public bool CanCallDogs => !game.Player.flying && UnfinishedBurrows && PackFactory != null;
         public void CallDogs()
@@ -388,8 +389,12 @@ namespace Infinigame
             {
                 game.Battle.Foes.RemoveAll(foe => foe.kind != FoeKind.Mind && !foe.patrol && !foe.friendly && foe.kind != FoeKind.Raider && foe.kind != FoeKind.Base);
             }
-            if (game.Escorts.pack && (!UnfinishedBurrows || game.Player.flying || game.Escorts.packWorld >= 0 && game.Escorts.packWorld != game.System.Reference))
-                game.Escorts.pack = false;
+            if (CanCallDogs && game.Escorts.packWorld != game.System.Reference)
+            {
+                game.Escorts.packWorld = game.System.Reference;
+                game.Escorts.pack = true;
+                kennelAssembly = 0;
+            }
             DrawUnits(dt);
             if (game.Fall.active && !game.Fall.destroyed)
             {
@@ -456,11 +461,11 @@ namespace Infinigame
         void DrawUnits(float dt)
         {
             var front = Local;
-            var source = game.Presence.fronts.Where(item => item.shipyard && item.ships > 0).OrderBy(item => item == front ? 0 : 1).FirstOrDefault();
-            var packFactory = game.Escorts.pack && !game.Player.flying ? PackFactory : null;
+            var source = game.Presence.fronts.Where(item => item.shipyard && item.ships >= 1).OrderBy(item => item == front ? 0 : 1).FirstOrDefault();
+            var packFactory = game.Escorts.pack && game.Escorts.packWorld == front.world && !game.Player.flying && UnfinishedBurrows ? PackFactory : null;
             int pack = packFactory == null ? 0 : 1;
             int escorts = source != null && pack == 0 ? 1 : 0;
-            var yard = game.Presence.fronts.Where(item => item.world == front.world && item.shipyard && item.ships > 0)
+            var yard = game.Presence.fronts.Where(item => item.world == front.world && item.shipyard && item.ships >= 1)
                 .OrderByDescending(item => item == front).ThenByDescending(item => item.ships).FirstOrDefault() ?? source;
             int dogs = math.min(7 - pack, (int)math.ceil(front.dogs) - (packFactory == front ? pack : 0)), ships = yard == null ? 0 : math.min(3 - escorts, (int)math.ceil(yard.ships) - (source == yard ? escorts : 0));
             kennelAssembly -= dt;
@@ -484,6 +489,10 @@ namespace Infinigame
                 ref float assembly = ref (ship ? ref berthAssembly : ref kennelAssembly);
                 if (assembly > 0) continue;
                 if (units.Count(unit => unit.ship == ship && unit.escort == escort && unit.pack == called) >= (called ? pack : escort ? escorts : ship ? ships : dogs)) continue;
+                var origin = called ? packFactory : escort ? source : ship ? yard : front;
+                var colony = game.Colonies.FirstOrDefault(item => item.world == origin.world && item.region == origin.region);
+                if (ship && colony != null && origin.world == game.System.Reference && game.Player.Has(Gear.Ship) && game.Player.ship.landed
+                    && math.distancesq(colony.site, game.Player.ship.position) < 7 * 7) continue;
                 if (ship && shipTemplate == null) { shipTemplate = Models.Ship(); shipTemplate.SetParent(transform, false); shipTemplate.gameObject.SetActive(false); }
                 if (robotTemplate == null) { robotTemplate = Models.Robot(); robotTemplate.SetParent(transform, false); robotTemplate.gameObject.SetActive(false); }
                 var model = Instantiate(ship ? shipTemplate : robotTemplate); model.gameObject.SetActive(true);
@@ -500,21 +509,20 @@ namespace Infinigame
                 var beam = new GameObject("Dorsal laser").AddComponent<LineRenderer>();
                 beam.transform.SetParent(model, false); beam.positionCount = 2; beam.startWidth = beam.endWidth = ship ? 0.18f : 0.06f;
                 beam.sharedMaterial = Shapes.Beam(new Color(0.2f, 2, 3)); beam.enabled = false;
-                var origin = called ? packFactory : escort ? source : ship ? yard : front;
-                var colony = game.Colonies.FirstOrDefault(item => item.world == origin.world && item.region == origin.region);
                 float3 position = colony?.site ?? game.Player.Position, velocity = float3.zero;
                 if (colony != null && origin.shipyard && !ship)
                     position = Models.Kennel(colony.site);
                 if (origin.world != game.System.Reference) game.System.Descriptor.Rebase(origin.world, game.System.Reference, game.System.Clock, ref position, ref velocity);
-                if (called && colony == null) position = PackRally(game.Player.Position);
-                if (colony != null && !ship && called)
-                    position += (float3)(Quaternion.FromToRotation(Vector3.up, math.normalizesafe(colony.site)) * Vector3.forward * 4);
+                if (called && origin.world != game.System.Reference) position = game.Player.ship.position;
+                else if (called && colony == null) position = PackRally(game.Player.Position);
+                bool fromFactory = colony != null && (!called || origin.world == game.System.Reference);
                 if (called)
                     foreach (var burrow in game.System.ReferenceBody.burrows)
                         if (burrow.Contains(position))
                         {
                             float3 up = math.normalizesafe(burrow.origin + math.rotate(burrow.rotation, new float3(0, 0, -32)));
                             position = up * game.System.ReferenceBody.GroundRadius(up);
+                            fromFactory = false;
                         }
                 Transform jets = null;
                 if (ship)
@@ -533,10 +541,10 @@ namespace Infinigame
                         var nozzle = Shapes.Part(jets, "Lift engine", Models.Parts("Moon engine")[0], Shapes.Solid(Surface.Metal, Color.gray),
                             new Vector3(side * 0.37f, 0.13f, -0.23f), Vector3.one * 0.045f).transform;
                         nozzle.localRotation = Quaternion.Euler(160, 0, 0);
-                        Shapes.Flame(nozzle, Vector3.up * 8.8f, Vector3.up, 17, 1.9f);
+                        Shapes.Flame(nozzle, Vector3.up * 8.8f, Vector3.up, 17, 1.9f).gameObject.SetActive(false);
                     }
                 }
-                units.Add(new Unit { jets = jets, pack = called, age = called ? 5 : 0, model = model, motion = motion, beam = beam, ship = ship, escort = escort, front = origin, health = ship || origin.mindDead ? 350 : 180, position = position });
+                units.Add(new Unit { jets = jets, pack = called, age = fromFactory ? 0 : 5, model = model, motion = motion, beam = beam, ship = ship, escort = escort, front = origin, health = ship || origin.mindDead ? 350 : 180, position = position });
                 assembly = ship ? 3 : 3.5f;
             }
             foreach (var unit in units)
@@ -551,18 +559,36 @@ namespace Infinigame
                     game.System.Descriptor.Rebase(unit.front.world, game.System.Reference, game.System.Clock, ref home, ref still);
                 }
                 unit.age += dt;
+                if (unit.age < Effects.PrintTime)
+                {
+                    var pad = Quaternion.FromToRotation(Vector3.up, homeUp);
+                    float height = Mathf.SmoothStep(unit.ship ? -1.15f : -1.85f, unit.ship ? 0.7f : 0.42f, unit.age / Effects.PrintTime);
+                    unit.position = home + homeUp * height;
+                    unit.model.SetPositionAndRotation(unit.position - game.System.Anchor, pad);
+                    if (unit.ship) unit.jets.gameObject.SetActive(false);
+                    if (unit.front.world == game.System.Reference)
+                        game.Effects.PrintLayer(home + homeUp * (unit.ship ? 0.15f : 0.44f), pad, unit.age, dt, unit.ship ? 1.35f : 0.52f, unit.ship ? 1.25f : 0.85f);
+                    continue;
+                }
                 bool following = unit.escort && game.Player.flying && game.Escorts.order != EscortOrder.Patrol;
                 float patrol = math.min(180, 12 + math.sqrt(unit.front.dogs) * 6);
-                float angle = Time.time * 0.14f + units.IndexOf(unit) * 2.4f;
-                float3 target = home + (float3)(Quaternion.FromToRotation(Vector3.up, homeUp) * new Vector3(math.cos(angle) * patrol, unit.ship ? 130 : 0, math.sin(angle) * patrol));
+                float3 target;
                 if (unit.ship)
                 {
+                    float angle = Time.time * 0.14f + units.IndexOf(unit) * 2.4f;
                     var world = game.System.Descriptor.bodies[unit.front.world];
                     float altitude = world.radius * (Shapes.AirTop(world) - 1) + 180;
                     float3 arc = (float3)(Quaternion.FromToRotation(Vector3.up, homeUp)
                         * new Vector3(math.cos(angle * 0.22f), 0, math.sin(angle * 0.22f)));
                     float3 centre = game.System.ToReference(unit.front.world);
                     target = centre + math.normalize(homeUp + arc * 0.16f) * (world.radius + altitude);
+                }
+                else if (unit.pack) target = PackRally(unit.position);
+                else
+                {
+                    // Leave through the open front and ease onto the patrol circle.
+                    float arc = math.max(0, unit.age - 7) * 0.14f;
+                    target = home + (float3)(Quaternion.FromToRotation(Vector3.up, homeUp) * new Vector3(math.sin(arc), 0, math.cos(arc))) * patrol;
                 }
                 bool docking = unit.ship && !following && unit.front.world == game.System.Reference && unit.age > 78;
                 if (docking)
@@ -571,19 +597,12 @@ namespace Infinigame
                     target = home + homeUp * (distance > 5 ? 35 : 0.7f);
                 }
                 if (following)
-                    target = game.Player.Position + math.rotate(game.Player.ship.rotation, new float3(-28, 18, -45));
-                if (!unit.ship && !unit.pack && unit.age >= 5)
-                {
-                    var pad = Quaternion.FromToRotation(Vector3.up, homeUp);
-                    float3 atGate = home + (float3)(pad * Vector3.forward) * 4.5f;
-                    if (math.dot(unit.position - atGate, (float3)(pad * Vector3.forward)) < 0 && math.distance(unit.position, home) < 6) target = atGate;
-                }
-                if (unit.pack) target = PackRally(unit.position);
+                    target = game.Player.Position + math.rotate(game.Player.ship.rotation, new float3(-24, 7, 42));
                 int enemy = -1; float nearest = unit.pack ? 55 : unit.ship ? 2500 : patrol + 35;
                 for (int i = 0; i < game.Battle.Foes.Count; i++)
                 {
                     var foe = game.Battle.Foes[i]; float distance = math.distance(foe.position, unit.position);
-                    if (unit.age < 5 || docking || foe.kind == FoeKind.Mind || foe.friendly || foe.health <= 0 || foe.protectedCore || (foe.kind == FoeKind.Raider) != unit.ship || distance >= nearest) continue;
+                    if (unit.age < (unit.ship || unit.pack ? 5 : 7) || docking || foe.kind == FoeKind.Mind || foe.friendly || foe.health <= 0 || foe.protectedCore || (foe.kind == FoeKind.Raider) != unit.ship || distance >= nearest) continue;
                     if (!unit.ship && game.System.ReferenceBody.Dry(foe.position)) continue;
                     if (unit.pack ? math.distance(foe.position, target) > 60 : unit.ship ? math.distance(foe.position, following ? game.Player.Position : home) > (following && game.Escorts.order == EscortOrder.Follow ? 700 : 2500) : math.distance(foe.position, home) > patrol + 35) continue;
                     if (!game.Outpost.Visible(unit.position + math.normalizesafe(unit.position) * 1.4f, foe.position)) continue;
@@ -610,7 +629,7 @@ namespace Infinigame
                 }
                 if (unit.age < 5)
                 {
-                    float launch = math.max(0, unit.age - (unit.ship ? 1.0f : 1.5f));
+                    float launch = unit.age - Effects.PrintTime;
                     unit.position = home + homeUp * (unit.ship ? 0.7f + launch * launch * 2.5f : math.lerp(0.42f, 0, math.saturate(launch - 2.5f)))
                         + (float3)(Quaternion.FromToRotation(Vector3.up, homeUp) * Vector3.forward) * (unit.ship ? launch * 0.8f : math.min(4.5f, launch * 1.6f));
                 }
@@ -619,7 +638,7 @@ namespace Infinigame
                     if (following || enemy < 0 || nearest > 80)
                         unit.position = docking && math.distance(unit.position, home) < 45
                             ? Vector3.MoveTowards(unit.position, target, 8 * dt) : (Vector3)War.Follow(unit.position, target, following ? game.Player.Velocity : float3.zero, dt);
-                    if (docking && math.distance(unit.position, home) < 1) unit.age = 0;
+                    if (docking && math.distance(unit.position, home) < 1) unit.age = Effects.PrintTime;
                     float3 velocity = unit.position - before;
                     game.Outpost.Shield.Bounce(before, ref unit.position, ref velocity, 4);
                     if (game.Outpost.World == game.System.Reference && Combat.Crosses(before, unit.position - before, game.Outpost.Position, game.Stage == Campaign.Citadel ? 1500 : 120))
@@ -633,7 +652,10 @@ namespace Infinigame
                     unit.position = game.Outpost.Resolve(before, before + unit.velocity * dt, 0.55f, out _);
                 }
                 else if (enemy < 0 || nearest > 12)
-                    unit.position = game.Outpost.Resolve(before, before + math.normalizesafe(Walker.Project(target - before, math.normalizesafe(before))) * dt * 7, 0.7f, out _);
+                {
+                    float3 step = Vector3.ClampMagnitude(Walker.Project(target - before, math.normalizesafe(before)), dt * 7);
+                    unit.position = game.Outpost.Resolve(before, before + step, 0.7f, out _);
+                }
                 float3 up = math.normalizesafe(unit.position);
                 if (unit.age >= 5 && body.kind == BodyKind.Rock && (!unit.ship || following || unit.front.world == game.System.Reference))
                 {
@@ -647,13 +669,15 @@ namespace Infinigame
                     foreach (Transform nozzle in unit.jets) nozzle.GetChild(0).gameObject.SetActive(unit.airborne);
                 float3 forward = math.normalizesafe(unit.ship ? aim - unit.position : Walker.Project(target - unit.position, up), math.cross(up, new float3(1, 0, 0)));
                 if (!unit.ship && unit.age < 5) forward = Quaternion.FromToRotation(Vector3.up, homeUp) * Vector3.forward;
-                if (unit.pack)
+                if (unit.pack && unit.age >= 5)
                 {
                     float3 bearing = Walker.Project(enemy >= 0 ? aim - unit.position : unit.velocity, up);
                     forward = math.normalizesafe(bearing, unit.model.forward);
                 }
                 Quaternion orientation = quaternion.LookRotationSafe(forward, up);
-                unit.model.SetPositionAndRotation(unit.position - game.System.Anchor, unit.pack ? Quaternion.RotateTowards(unit.model.rotation, orientation, 180 * dt) : orientation);
+                if (unit.ship && unit.age < Effects.PrintTime + 1)
+                    orientation = Quaternion.Slerp(Quaternion.FromToRotation(Vector3.up, homeUp), orientation, unit.age - Effects.PrintTime);
+                unit.model.SetPositionAndRotation(unit.position - game.System.Anchor, !unit.ship && unit.age >= 5 ? Quaternion.RotateTowards(unit.model.rotation, orientation, 180 * dt) : orientation);
                 float3 travel = dt > 0 ? (unit.position - before) / dt : float3.zero;
                 if (unit.motion != null)
                 {
