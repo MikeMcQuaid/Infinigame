@@ -47,10 +47,14 @@ abort 'Keep both desktop downloads immutable for 90 days' unless (windows + [by_
 }
 abort 'Keep the Mac download before Apple can skip the archive on a retry' unless
   by_id.fetch('upload-mac').fetch('if').include?("steps.download-mac.outcome == 'success' || steps.package.outputs.exists == 'true'")
-abort 'Only main may use the direct-download signing certificate' unless
+abort 'Trusted PRs must sign the Mac download with Developer ID' unless
+  by_id.fetch('package')['run'] == 'bash .github/package-desktop macOS' && !by_id.fetch('package').fetch('if').include?('PUBLISH') &&
   %w[DEVELOPER_ID_APPLICATION_CERTIFICATE DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD].all? { |name|
-    by_id.fetch('package').dig('env', name) == "${{ env.PUBLISH == 'true' && secrets.#{name} || '' }}"
+    by_id.fetch('package').dig('env', name) == "${{ secrets.#{name} }}"
   }
+abort 'Only main may submit the Mac download for notarisation or publish it' unless
+  by_id.fetch('package').dig('env', 'APP_STORE_KEY') == "${{ env.PUBLISH == 'true' && secrets.NOTARIZATION_KEY || '' }}" &&
+  by_id.fetch('download-mac').fetch('if').include?("env.PUBLISH == 'true'")
 dist = jobs.fetch('distribute')
 abort 'Only hand recovered builds to distribution after checking the tester groups' unless
   targets.all? { |target| mac.fetch('outputs').fetch("#{target}-number").include?("steps.groups.outcome == 'success'") }
@@ -64,7 +68,7 @@ scratch="$(mktemp -d "$PWD/tmp/test-testflight.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$scratch/bin" "$scratch/script" "$scratch/.github" "$scratch/Build/iOS/Unity-iPhone.xcodeproj"
 cp script/testflight script/package "$scratch/script/"
-cp .github/testflight.rb "$scratch/.github/"
+cp .github/testflight.rb .github/macOS.entitlements .github/package-desktop "$scratch/.github/"
 cp TESTFLIGHT.md "$scratch/TESTFLIGHT.md"
 touch "$scratch/Build/iOS/Unity-iPhone.xcodeproj/project.pbxproj"
 plutil -create xml1 "$scratch/Build/iOS/Info.plist"
@@ -153,11 +157,8 @@ fi
 echo /archive-concurrent.keychain-db >>"${TESTFLIGHT_TEST_DIRECTORY}/keychains"
 if [[ "$1" == -exportArchive ]]; then
   if [[ "$(plutil -extract method raw "$5")" == developer-id ]]; then
-    [[ "$3" == Build/TestFlight/macOS.xcarchive && "$(plutil -extract signingCertificate raw "$5")" == CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC ]]
-    [[ "$(plutil -extract teamID raw "$5")" == ABCDEFGHIJ && "$(plutil -extract signingStyle raw "$5")" == manual ]]
-    mkdir -p "$7/Infinigame.app/Contents"
-    echo developer-id > "$7/Infinigame.app/Contents/signature"
-    exit 0
+    echo 'error: exportArchive "Infinigame.app" requires a provisioning profile.' >&2
+    exit 70
   fi
   [[ "$8" == -authenticationKeyPath ]]
   openssl pkey -in "$9" -noout
@@ -244,7 +245,27 @@ echo validate >> "$TESTFLIGHT_TEST_DIRECTORY/calls"
 XCRUN
 cat > "$scratch/bin/codesign" <<'CODESIGN'
 #!/bin/bash
-[[ "$1 $2 $3" == '--verify --deep --strict' && "$(cat "$4/Contents/signature")" == developer-id && "$TESTFLIGHT_TEST_FAILURE" != signature ]]
+set -eu
+target=${!#}
+if [[ "$1" == --verify ]]; then
+  [[ "$1 $2 $3" == '--verify --deep --strict' && "$(cat "$target/Contents/signature")" == developer-id && "$TESTFLIGHT_TEST_FAILURE" != signature ]]
+  exit
+fi
+[[ " $* " == *" --sign CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC "* && " $* " == *" --timestamp "* && " $* " == *" --options runtime "* ]] || exit 1
+case "$target" in
+  *.dylib)
+    [[ "$TESTFLIGHT_TEST_FAILURE" != nested && " $* " != *' --entitlements '* ]] || exit 1
+    echo developer-id > "$target" ;;
+  *.bundle)
+    [[ "$(cat "$target/inner.dylib")" == developer-id ]]
+    echo developer-id > "$target/signature" ;;
+  *.app)
+    [[ ! -e "$target/Contents/embedded.provisionprofile" && " $* " == *" --entitlements $PWD/.github/macOS.entitlements "* ]] || exit 1
+    [[ "$(cat "$target/Contents/Frameworks/UnityPlayer.dylib")" == developer-id &&
+       "$(cat "$target/Contents/PlugIns/Burst Plugin.bundle/signature")" == developer-id ]] || exit 1
+    echo developer-id > "$target/Contents/signature" ;;
+  *) exit 1 ;;
+esac
 CODESIGN
 cat > "$scratch/bin/spctl" <<'SPCTL'
 #!/bin/bash
@@ -352,7 +373,11 @@ fi
 grep -q 'Mac Installer Distribution.*ABCDEFGHIJ' "$scratch/run.log"
 test ! -e "$scratch/calls"
 test ! -e "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$uuid.provisionprofile"
-for failure in missing-developer-id signature rejected gatekeeper none; do
+archived="$scratch/Build/TestFlight/macOS.xcarchive/Products/Applications/Infinigame.app/Contents"
+mkdir -p "$archived/Frameworks" "$archived/PlugIns/Burst Plugin.bundle"
+touch "$archived/embedded.provisionprofile" "$archived/Frameworks/UnityPlayer.dylib" "$archived/PlugIns/Burst Plugin.bundle/inner.dylib"
+echo app-store > "$archived/signature"
+for failure in missing-developer-id nested signature rejected gatekeeper none; do
   rm -f "$scratch/notary-calls"
   if TESTFLIGHT_TEST_FAILURE="$failure" TESTFLIGHT_PLATFORM=macOS DEVELOPER_ID_APPLICATION_CERTIFICATE=dGVzdA== \
       DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD=password "$scratch/script/testflight" --notarize > "$scratch/run.log" 2>&1; then
@@ -361,13 +386,30 @@ for failure in missing-developer-id signature rejected gatekeeper none; do
     [[ "$failure" != none ]] || { cat "$scratch/run.log"; exit 1; }
     test ! -e "$scratch/Build/Infinigame-macOS.zip"
   fi
-  if [[ "$failure" == signature ]]; then
+  if [[ "$failure" == signature || "$failure" == nested ]]; then
     test ! -e "$scratch/notary-calls" || { echo 'Submitted an invalid signature to Apple' >&2; exit 1; }
   fi
   test -z "$(ls -A "$scratch/tmp")"
 done
+[[ -f "$archived/embedded.provisionprofile" && "$(cat "$archived/signature")" == app-store && ! -s "$archived/Frameworks/UnityPlayer.dylib" ]]
 unzip -p "$scratch/Build/Infinigame-macOS.zip" Infinigame/Infinigame.app/Contents/signature | grep -qx developer-id
 unzip -Z1 "$scratch/Build/Infinigame-macOS.zip" | grep -Fx 'Infinigame/Infinigame.app/Contents/ticket'
+(
+  cd "$scratch"
+  unset APP_STORE_KEY APP_STORE_KEY_ID APP_STORE_ISSUER_ID
+  export PUBLISH=false TESTFLIGHT_PLATFORM=macOS GITHUB_OUTPUT="$scratch/pr-output"
+  export DEVELOPER_ID_APPLICATION_CERTIFICATE=dGVzdA== DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD=password
+  rm Build/Infinigame-macOS.zip notary-calls
+  if TESTFLIGHT_TEST_FAILURE=nested bash .github/package-desktop macOS > run.log 2>&1; then
+    echo 'PR accepted a Mac download with a failed plug-in signature' >&2; exit 1
+  fi
+  test ! -e Build/Infinigame-macOS.zip
+  TESTFLIGHT_TEST_FAILURE=none bash .github/package-desktop macOS > run.log 2>&1 || { cat run.log; exit 1; }
+  unzip -p Build/Infinigame-macOS.zip Infinigame/Infinigame.app/Contents/signature | grep -qx developer-id
+  unzip -Z1 Build/Infinigame-macOS.zip > pr-contents
+  if grep -Eq '/(ticket|embedded\.provisionprofile)$' pr-contents; then exit 1; fi
+  [[ ! -e notary-calls && ! -s "$GITHUB_OUTPUT" ]]
+)
 echo 'TestFlight signing cleanup tests passed'
 
 ruby script/test-testflight-automation.rb
