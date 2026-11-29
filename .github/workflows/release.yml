@@ -49,6 +49,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/package-desktop Windows
+      - name: Exercise iCloud save slots and the conflict menu in Unity
+        if: github.event_name == 'pull_request'
+        uses: game-ci/unity-test-runner@32e57712352b500e17974b245a6dce9e11a73213 # v4.4.0
+        env:
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          # The action's coverageEnabled input emits --no-coverageEnabled, which the pinned CLI rejects.
+          GAME_CI_COVERAGE_ENABLED: 'false'
+        with:
+          cliVersion: v0.1.76
+          testMode: all
+          customParameters: -testFilter CloudS
+          githubToken: ''
+          artifactsPath: Logs/CloudTests
+      - name: Confirm both cloud save suites ran
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          suites = {'editmode': {'ReconcileAnExpedition'}, 'playmode': {
+              'TwoInstallationsResumeResolveOfflineProgressAndDeleteTheSameSlot', 'CloudSaveChoiceReloadsTheSelectedExpedition'}}
+          for mode, required in suites.items():
+              cases = ET.parse(f'Logs/CloudTests/{mode}-results.xml').findall('.//test-case')
+              if not required.issubset({c.get('methodname') for c in cases}) or any(c.get('result') != 'Passed' for c in cases):
+                  raise SystemExit(f'Missing or unsuccessful {mode} save tests')
+              print(f'{mode}: {len(cases)} save tests passed')
+          PY
       - name: Upload the Windows build
         if: env.PUBLISH == 'true' && steps.package.outputs.path != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -123,6 +150,17 @@ jobs:
           version: ${{ steps.plan-mac.outputs.release-version }}
           unity-email: ${{ secrets.UNITY_EMAIL }}
           unity-password: ${{ secrets.UNITY_PASSWORD }}
+      - name: Load the Mac CloudKit plug-in without an iCloud entitlement
+        if: ${{ !cancelled() && steps.compile-mac.outcome == 'success' }}
+        run: |
+          python3 - <<'PY'
+          import ctypes
+          bridge = ctypes.CDLL('Build/MacStore/Infinigame/PlugIns/libInfinigameVoice.dylib')
+          bridge.InfinigameCloudAvailable.restype = ctypes.c_bool
+          bridge.InfinigameCloudExchange.restype = ctypes.c_void_p
+          if bridge.InfinigameCloudAvailable() or bridge.InfinigameCloudExchange(0, None, None, None):
+              raise SystemExit('An unentitled app should use local saves')
+          PY
       - name: Sign and validate macOS with App Store Connect
         id: verify-mac
         if: ${{ !cancelled() && steps.compile-mac.outcome == 'success' }}
@@ -149,6 +187,7 @@ jobs:
           APP_STORE_KEY: ${{ env.PUBLISH == 'true' && secrets.NOTARIZATION_KEY || '' }}
           APP_STORE_KEY_ID: ${{ env.PUBLISH == 'true' && secrets.NOTARIZATION_KEY_ID || '' }}
           APP_STORE_ISSUER_ID: ${{ env.PUBLISH == 'true' && secrets.NOTARIZATION_ISSUER_ID || '' }}
+          DEVELOPER_ID_PROFILE: ${{ secrets.INFINIGAME_DEVELOPER_ID_MACOS_PROFILE }}
           DEVELOPER_ID_APPLICATION_CERTIFICATE: ${{ secrets.DEVELOPER_ID_APPLICATION_CERTIFICATE }}
           DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD }}
         run: bash .github/package-desktop macOS

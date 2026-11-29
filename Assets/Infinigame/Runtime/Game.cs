@@ -57,6 +57,14 @@ namespace Infinigame
         // How many slots there are, and how many clicks it takes to dig out of the ground.
         int dugHands;
         public const int Slots = 3, Digs = 2;
+        const string CloudConflict = "Choose slot copy";
+        CloudSaves cloud;
+        bool syncing;
+        string[] conflictChoices;
+        CloudSaves.Copy offeredCopy;
+        public static Func<string, CloudSaves> OpenCloud = CloudSaves.Open;
+        float nextCloudCheck;
+        bool AtSlotMenu => Ready && Title && Page == null && !Confirming;
 
         public const string Settings = "Settings", Cheats = "Cheats", NewDifficulty = "Choose difficulty";
         // The rows of the settings page before those of the oracle's voices.
@@ -187,6 +195,7 @@ namespace Infinigame
             .Append(upgrade.HasValue ? "Confirm upgrade" : "Select an attribute").ToArray()
             : Page == "Fleet orders" ? new[] { $"ORDERS   ·   {Escorts.order.ToString().ToUpperInvariant()}", "Back" }
             : Dead ? Over : Confirming ? new[] { "Cancel", "Confirm" }
+            : Page == CloudConflict ? conflictChoices
             : Page == NewDifficulty ? Enum.GetNames(typeof(Difficulty)).Append("Back").ToArray()
             : Page == Cheats ? new[] { "Choose mission", "Take every weapon and all gear", "Mend suit and hull", "Next system", $"INVULNERABLE   ·   {(GodMode ? "ON" : "OFF")}", "Back" }
             : Page == "Missions" ? Campaign.Missions.Select(mission => mission.name).Append("Build moon engines").Append("Replay the moon finale").Select((name, i) => $"{i + 1}. {name}").Append("Back").ToArray()
@@ -203,7 +212,7 @@ namespace Infinigame
                 $"DETAIL   ·   {QualitySettings.names[QualitySettings.GetQualityLevel()].ToUpperInvariant()}", $"MUSIC   ·   {(Music.Muted ? "OFF" : "ON")}",
                 $"LOOK SPEED   ·   {DesktopControls.Sensitivity:0.00}", $"FULL SCREEN   ·   {(Screen.fullScreen ? "ON" : "OFF")}", $"ROBOT VOICE   ·   {(Speech.Muted ? "OFF" : "ON")}", $"ROBOT SUBTITLES   ·   {(Subtitles ? "ON" : "OFF")}", $"SHIP STICK PITCH   ·   {(InvertShipPitch ? "INVERTED" : "NORMAL")}",
             }.Skip(Application.isMobilePlatform ? 4 : 0).Take(DialCount).Append($"DIFFICULTY   ·   {Challenge.ToString().ToUpperInvariant()}").Concat(DeviceControls.VR ? new[] { HandAlignment, WristAlignment } : Array.Empty<string>()).Append(Writers).Append("Back").ToArray()
-            : Title ? slots.Append(Writers).Concat(Enumerable.Range(0, Slots).Where(slot => File.Exists(SlotPath(slot))).Select(slot => $"Delete slot {slot + 1}")).Concat(CheatsUnlocked ? new[] { Cheats, Settings, "Quit to desktop" } : new[] { Settings, "Quit to desktop" }).Where(item => item != "Quit to desktop" || Application.platform != RuntimePlatform.IPhonePlayer).ToArray()
+            : Title ? slots.Select((label, i) => cloud?.Conflicts[i] == null ? label : $"SLOT {i + 1}   ·   CHOOSE SAVE COPY").Append(Writers).Concat(Enumerable.Range(0, Slots).Where(slot => File.Exists(SlotPath(slot))).Select(slot => $"Delete slot {slot + 1}")).Concat(CheatsUnlocked ? new[] { Cheats, Settings, "Quit to desktop" } : new[] { Settings, "Quit to desktop" }).Where(item => item != "Quit to desktop" || Application.platform != RuntimePlatform.IPhonePlayer).ToArray()
             : Menu.Where(item => (item != "Quit to desktop" || Application.platform != RuntimePlatform.IPhonePlayer) && (item != Cheats || CheatsUnlocked) && (item != "Recentre VR" || DeviceControls.VR)).ToArray();
         // On a voice's page: how the player stands with it and what it has been asked for so far,
         // and what the highlighted item would do.
@@ -217,6 +226,10 @@ namespace Infinigame
                 : "CHOOSE A MISSION OR PREPARE THE FACTORY AND CONQUESTS REQUIRED FOR MOON ENGINES"
             : Page == Writers || Page == null && Title && Selected == Slots ? "Choose one account to personalise the story, mission guidance and scanner journal for this expedition. Ask your robot follow-up questions by text or voice."
             : Page == NewDifficulty || Page == Settings && Selected == DialCount ? "Creative keeps you alive and drops foes in one hit. Realistic makes weapons lethal on both sides."
+            : Page == CloudConflict ? $"Slot {pendingSlot + 1} changed on two devices. Choose the expedition to keep on both."
+            : Page == null && Title && cloud != null && Selected < Slots ? cloud.Conflicts[Selected] != null ? "This slot changed on two devices. Select it to compare saves."
+                : cloud.Unreadable[Selected] ? "This iCloud save could not be read. Its device copy is kept separately."
+                : syncing ? "Checking iCloud saves…" : cloud.Offline ? "iCloud unavailable · playing with device saves" : "Expedition slots sync with your private iCloud account."
             : Page == null && Title ? "Optional language model · personalise your robot’s dialogue and mission guidance with your own account." : Page == Settings ? Dial switch
             {
                 0 => "CHOOSE THE DETAIL PRESET FOR THIS DEVICE",
@@ -274,13 +287,33 @@ namespace Infinigame
         public static string SaveFile = "save.json";
         // The voice whose page of the menu is open, or -1.
         int Voice => Array.IndexOf(Oracle.Voices, Page);
-        static string SlotPath(int slot) => Path.Combine(Application.persistentDataPath, slot == 0 ? SaveFile : $"{Path.GetFileNameWithoutExtension(SaveFile)}{slot + 1}.json");
+        string SlotPath(int slot) => Path.Combine(cloud?.DirectoryPath ?? Application.persistentDataPath, slot == 0 ? SaveFile : $"{Path.GetFileNameWithoutExtension(SaveFile)}{slot + 1}.json");
 
         // The mission a new game begins at, with all that the ones before it win. Tests begin part-way through.
         public static int Start;
         public static Func<uint> NewSeed;
 
-        static Save Read(int slot)
+        [Serializable] class SlotHeader { public uint seed; public int stage, depth, version; public double clock; }
+        internal static bool ValidCloudSave(string text)
+        {
+            try
+            {
+                var header = new SlotHeader { depth = 1 };
+                JsonUtility.FromJsonOverwrite(text, header);
+                return !string.IsNullOrEmpty(text) && text.Contains("\"seed\"") && header.version >= 0 && header.version <= 5
+                    && header.stage >= 0 && header.stage <= Campaign.Won && header.depth >= 1;
+            }
+            catch (ArgumentException) { return false; }
+        }
+        static string CloudSummary(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "Empty slot";
+            var header = JsonUtility.FromJson<SlotHeader>(text);
+            string mission = header.stage >= Campaign.Won ? "System freed" : Campaign.Missions[header.stage].name;
+            return $"{mission} · system {header.depth} · {header.clock / 60:0} min";
+        }
+
+        Save Read(int slot)
         {
             var read = new Save { stage = Start, kit = Campaign.Kit(Start), difficulty = (Difficulty)Mathf.Clamp(PlayerPrefs.GetInt($"{Prefs}.difficulty", (int)Difficulty.Normal), 0, (int)Difficulty.Realistic) };
             if (File.Exists(SlotPath(slot)))
@@ -365,6 +398,7 @@ namespace Infinigame
                 Resources.Load<TextAsset>("FACTIONS").text, Resources.Load<TextAsset>("COLONIES").text);
             Application.targetFrameRate = 60;
             Cursor.lockState = CursorLockMode.Locked;
+            cloud = OpenCloud(Application.persistentDataPath);
             // the slot played last is the one written last
             for (int slot = 1; slot < Slots; slot++)
                 if (File.GetLastWriteTimeUtc(SlotPath(slot)) > File.GetLastWriteTimeUtc(SlotPath(Slot)))
@@ -621,6 +655,43 @@ namespace Infinigame
             if (show) loadMessage.text = $"SUIT STARTUP  100%\n{Tutorial.Hint}";
         }
 
+        void OnApplicationFocus(bool focused) { if (focused) nextCloudCheck = 0; }
+        void OnApplicationPause(bool paused)
+        {
+            if (cloud == null) return;
+            if (paused && Ready && !Title && !Dead) Write();
+            nextCloudCheck = 0;
+            if (paused && Ready && cloud != null && !syncing) CheckCloud();
+        }
+
+        async void CheckCloud()
+        {
+            syncing = true;
+            nextCloudCheck = Time.unscaledTime + 60;
+            try
+            {
+                int active = Slot;
+                for (int i = 0; i < (Title ? Slots : 1); i++)
+                {
+                    await cloud.Sync((active + i) % Slots, SlotPath, () => AtSlotMenu, CloudChanged, () => this != null);
+                    if (this == null || cloud.Offline || Page == CloudConflict) break;
+                }
+            }
+            catch (Exception error) { Debug.LogWarning("iCloud saves unavailable: " + error.Message); }
+            finally { syncing = false; }
+        }
+
+        void CloudChanged(int slot)
+        {
+            if (slot == Slot || slot == -1)
+            {
+                save = Read(Slot);
+                DesktopControls.Sensitivity = save.look;
+                StartCoroutine(LoadExpedition(true));
+            }
+            else RefreshSlots();
+        }
+
         void Update()
         {
             if (!Ready)
@@ -638,6 +709,8 @@ namespace Infinigame
                 }
                 return;
             }
+            if (cloud != null && !syncing && (AtSlotMenu || !Title) && Time.unscaledTime >= nextCloudCheck) CheckCloud();
+            if (!Ready) return;
             if (DeviceControls.VR)
             {
                 Camera.main.cullingMask = Title ? 1 << LayerMask.NameToLayer("UI") : visibleLayers;
@@ -1046,6 +1119,12 @@ namespace Infinigame
             Pause();
             Title = true;
             Selected = Slot;
+            nextCloudCheck = 0;
+            RefreshSlots();
+        }
+
+        void RefreshSlots()
+        {
             // what each slot holds: this one's as it stands, the others' as they were left
             slots = Enumerable.Range(0, Slots).Select(slot =>
             {
@@ -1053,6 +1132,7 @@ namespace Infinigame
                 return $"SLOT {slot + 1}   ·   {(held == null ? "NEW GAME" : held.stage >= Campaign.Won ? "THE SYSTEM IS FREE" : Campaign.Missions[held.stage].name.ToUpperInvariant())}"
                     + (held != null && held.depth > 1 ? $"   ·   DEPTH {held.depth}" : "");
             }).ToArray();
+            Selected = math.clamp(Selected, 0, Items.Length - 1);
         }
 
         // Back a page of the menu, to the item that led away from it.
@@ -1131,6 +1211,19 @@ namespace Infinigame
         // Acts on the highlighted menu item.
         void Choose()
         {
+            if (Page == CloudConflict)
+            {
+                int choice = Selected;
+                Page = null; Selected = pendingSlot;
+                var latest = cloud.Conflicts[pendingSlot];
+                if (choice < 2 && latest != null && latest.account == offeredCopy.account && latest.tag == offeredCopy.tag)
+                {
+                    cloud.Choose(pendingSlot, SlotPath(pendingSlot), choice == 1);
+                    if (choice == 1) CloudChanged(pendingSlot);
+                    nextCloudCheck = 0;
+                }
+                return;
+            }
             if (Page == HandAlignment && Selected < 9)
             {
                 var angles = FistAngles;
@@ -1198,7 +1291,7 @@ namespace Infinigame
                 Confirming = false;
                 if (pending == "delete")
                 {
-                    File.Delete(SlotPath(pendingSlot));
+                    if (cloud == null) File.Delete(SlotPath(pendingSlot)); else cloud.Delete(SlotPath(pendingSlot));
                     if (pendingSlot == Slot) { save = new Save { version = 5, kit = Campaign.Kit(0) }; Enter(); }
                     ShowTitle(); return;
                 }
@@ -1282,6 +1375,15 @@ namespace Infinigame
             }
             if (Title && Page == null && !Confirming && Selected < Slots)
             {
+                if (cloud?.Conflicts[Selected] != null)
+                {
+                    pendingSlot = Selected;
+                    string path = SlotPath(pendingSlot);
+                    offeredCopy = cloud.Conflicts[pendingSlot];
+                    conflictChoices = new[] { "Keep device · " + CloudSummary(File.Exists(path) ? File.ReadAllText(path) : null),
+                        "Use iCloud · " + CloudSummary(offeredCopy.contents), "Back" };
+                    Page = CloudConflict; Selected = 2; return;
+                }
                 if (!File.Exists(SlotPath(Selected)))
                 {
                     pending = "slot"; pendingSlot = Selected; Page = NewDifficulty; Selected = (int)Difficulty.Normal; return;
@@ -1448,6 +1550,12 @@ namespace Infinigame
             Write();
         }
 
-        public void Write() => File.WriteAllText(SlotPath(Slot), JsonUtility.ToJson(save));
+        public void Write()
+        {
+            string json = JsonUtility.ToJson(save);
+            if (cloud == null) { File.WriteAllText(SlotPath(Slot), json); return; }
+            CloudSaves.Replace(SlotPath(Slot), json);
+            if (!cloud.Offline) nextCloudCheck = Mathf.Min(nextCloudCheck, Time.unscaledTime + 3);
+        }
     }
 }

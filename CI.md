@@ -20,18 +20,60 @@ The GitHub-hosted runners activate Unity Personal online with the pinned GameCI 
 1. Open **App Store Connect > Apps**. If Infinigame already appears, open it. Otherwise choose **+ > New App**, select **iOS** for both iPhone and iPad, enter `Infinigame` as the name if available and choose your primary language. Select your registered bundle ID `com.mikemcquaid.Infinigame`, enter a unique private SKU such as `INFINIGAME-IOS`, choose user access and click **Create**. [Open Apps](https://appstoreconnect.apple.com/apps) · [Apple’s app record guide](https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app/)
 2. Open **Infinigame > TestFlight**. Click **+** beside **Internal Testing**, name the group (for example, `Playtesting`), enable **automatic distribution** to receive future uploads and click **Create**. Select **Invite Testers**, tick your own App Store Connect account and click **Add**. Other internal testers need an eligible App Store Connect account with access to Infinigame. [Apple’s internal testing guide](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/)
 
-### Renew the iOS provisioning profile
+### Enable shared iCloud saves
 
-1. As the Apple Developer Account Holder or an Admin, go to **Certificates, Identifiers & Profiles > Profiles > +**. Under **Distribution**, choose **App Store Connect** and click **Continue**. Select the existing App ID for `com.mikemcquaid.Infinigame`. Choose the **Apple Distribution** certificate whose private key is in the `.p12` you will use for `APP_STORE_CERTIFICATES`. [Open Profiles](https://developer.apple.com/account/resources/profiles/list) · [Apple’s provisioning profile instructions](https://developer.apple.com/help/account/provisioning-profiles/create-an-app-store-provisioning-profile/)
-2. Name the profile `Infinigame_App_Store`, choose **Generate** and **Download**. Save it as `~/Downloads/Infinigame_App_Store.mobileprovision`. The same profile covers iPhone and iPad.
-3. From the Mac, store the base64-encoded **entire downloaded file** as a repository secret. If the filename differs, adjust the path.
+Use the existing App ID `com.mikemcquaid.Infinigame` for iPhone, iPad, Mac TestFlight and the direct Mac download. It identifies the installed game. The separate **iCloud container** `iCloud.com.mikemcquaid.Infinigame` holds each player's three private expedition slots. Sanductor uses the same naming convention with its own container. The game checks for save changes while running, so enabling push notifications or obtaining an APNs key is unnecessary.
+
+#### 1. Enable CloudKit on the existing App ID
+
+1. Sign in to Apple Developer as the Account Holder or an Admin. Select the team that distributes Infinigame if you belong to more than one. Open **Certificates, Identifiers & Profiles → Identifiers**, select **App IDs** in the filter and open the row whose **Bundle ID** is exactly `com.mikemcquaid.Infinigame`. [Open Identifiers](https://developer.apple.com/account/resources/identifiers/list)
+2. Under **Capabilities**, tick **iCloud**. Under **Compatibility**, choose **Include CloudKit support**, then **Edit** next to iCloud. [Apple’s capability instructions](https://developer.apple.com/help/account/identifiers/enable-app-capabilities/)
+3. If `iCloud.com.mikemcquaid.Infinigame` already appears, select it. Otherwise open **Identifiers → + → iCloud Containers → Continue**. Enter a description such as `Infinigame Saves` and the identifier `iCloud.com.mikemcquaid.Infinigame`. Verify the complete spelling on the confirmation screen, click **Register**, then return to the existing App ID’s iCloud configuration and select that container. [Register a container](https://developer.apple.com/help/account/identifiers/create-an-icloud-container/)
+4. Click **Continue → Save** and confirm the capability change. Reopen the App ID and check that the Infinigame container is selected. The game already includes the Xcode entitlements. Apple requires fresh provisioning profiles after changing the capability.
+
+#### 2. Renew the three distribution profiles
+
+1. Open **Profiles** on the same team. Select Infinigame’s existing iOS App Store profile. Click **Edit → Generate → Download**. If the profile is absent or cannot be edited, select **+**, choose the distribution type in the table, click **Continue**, select the game’s explicit App ID and the matching certificate, enter a profile name and choose **Generate → Download**. [Open Profiles](https://developer.apple.com/account/resources/profiles/list) · [Regenerate an existing profile](https://developer.apple.com/help/account/provisioning-profiles/edit-download-or-delete-profiles/)
+2. Repeat for the **Mac App Store Connect** profile. Use the existing **Apple Distribution** certificate whose private key CI already holds. The installer certificate signs the outer Mac package separately. [App Store profile types](https://developer.apple.com/help/account/provisioning-profiles/create-an-app-store-provisioning-profile/)
+3. The direct Mac ZIP requires its own provisioning profile for iCloud. To create the first one, use **Profiles → + → Distribution → Developer ID**. Select the same Infinigame App ID and the existing **Developer ID Application** certificate used for the Mac ZIP. Name the profile and choose **Generate → Download**. For future renewals, open this profile and choose **Edit → Generate → Download**. [Developer ID and advanced capabilities](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)
+
+| Build | Distribution type | Certificate | Suggested filename in Downloads |
+|---|---|---|---|
+| iPhone and iPad TestFlight | App Store Connect | Apple Distribution | `Infinigame_App_Store.mobileprovision` |
+| Mac TestFlight | Mac App Store Connect | Apple Distribution | `Infinigame_Mac_App_Store.provisionprofile` |
+| Mac ZIP | Developer ID | Developer ID Application | `Infinigame_Developer_ID.provisionprofile` |
+
+4. Save the downloads under the filenames above or substitute their actual names below. To inspect a profile on your Mac, run the following command for each file. The application identifier should end in `.com.mikemcquaid.Infinigame`. The iCloud services and container identifier entitlements must allow `CloudKit` and `iCloud.com.mikemcquaid.Infinigame` respectively. Apple can use a wildcard in a profile. CI also checks the exact entitlements in the signed app.
+
+```sh
+security cms -D -i "$HOME/Downloads/Infinigame_App_Store.mobileprovision" |
+  plutil -extract Entitlements xml1 -o - - | plutil -p -
+```
+
+5. On the Mac where you manage GitHub, run the three commands. Each encodes the entire downloaded file and sends it to its own repository secret. The existing signing certificates, passwords and App Store Connect key can be reused while valid. [Infinigame’s Actions secrets](https://github.com/MikeMcQuaid/Infinigame/settings/secrets/actions)
 
 ```sh
 base64 -i "$HOME/Downloads/Infinigame_App_Store.mobileprovision" |
   gh secret set INFINIGAME_APP_STORE_IOS_PROFILE --repo MikeMcQuaid/Infinigame
+base64 -i "$HOME/Downloads/Infinigame_Mac_App_Store.provisionprofile" |
+  gh secret set INFINIGAME_APP_STORE_MACOS_PROFILE --repo MikeMcQuaid/Infinigame
+base64 -i "$HOME/Downloads/Infinigame_Developer_ID.provisionprofile" |
+  gh secret set INFINIGAME_DEVELOPER_ID_MACOS_PROFILE --repo MikeMcQuaid/Infinigame
 ```
 
-For the GitHub web form, replace the `gh secret set` command with `pbcopy` and paste into a new secret with that same name. Renew the profile and update the secret when the profile expires or its signing certificate changes.
+To use the browser, run the relevant `base64 -i "$HOME/Downloads/…"` command with `| pbcopy`. In **Settings → Secrets and variables → Actions → Repository secrets**, edit the matching secret or choose **New repository secret** for the Developer ID profile, paste the clipboard contents and save.
+
+#### 3. Set up the database and deploy its schema
+
+1. Open **CloudKit Console → CloudKit Database** in your browser. Select your team, the container `iCloud.com.mikemcquaid.Infinigame` and **Development**. Under **Schema → Record Types**, select `ExpeditionSlot`, or click **+** and create it if missing. [CloudKit Console](https://icloud.developer.apple.com/) · [Apple’s record type guide](https://developer.apple.com/documentation/cloudkit/inspecting-and-editing-an-icloud-container-s-schema)
+2. Check that the record type has a field named `payload` of type **Asset** and one named `deleted` of type **Int64**. Add any missing fields and save the changes. The field names are case-sensitive. [Repository schema](.github/Infinigame.ckdb)
+3. Choose **Deploy Schema Changes**, review the additions and click **Deploy**. Switch to **Production** and confirm both fields there. TestFlight and the direct Mac download use Production. [Apple’s schema deployment guide](https://developer.apple.com/documentation/cloudkit/deploying-an-icloud-container-s-schema)
+
+#### 4. Check the pull request and test on two devices
+
+1. Run `script/check-cloud-schema` to check the fields in the repository. The same offline check runs in the PR.
+2. Open the PR’s **Checks** tab. **Windows** runs the Unity save reconciliation and title-menu tests with simulated devices and accounts. **macOS and iOS** signs all three distributions, reads the final game executable’s entitlements, checks its embedded provisioning profile and validates the two TestFlight packages with Apple. After replacing a signing secret, choose **Re-run failed jobs** on the PR run. Uploads, notarisation and TestFlight distribution happen on a push to `main`.
+3. To check a real round trip, use a spare slot and the same iCloud account on both devices. Use two development builds before merging or two production builds after distribution. On the Mac, start an expedition and save at a recognisable mission. Return to the slot menu and wait for the iCloud check to finish. Open the same slot on iPhone and verify the mission. Advance on iPhone and check it on Mac. For a conflict, disconnect both devices, advance that same slot independently and reconnect. Select **Choose save copy** and verify that both devices converge. Delete the spare slot on one device and confirm the deletion on the other.
 
 ### Add the native Mac beta
 
@@ -53,7 +95,7 @@ The repository already has the Unity credentials, App Store Connect API key, cer
 
 Use a **Developer ID Application** certificate from the same Apple team as the TestFlight archive. If MinMaxCal uses that team, reuse its original password-protected `.p12` and export password. You can also export the identity and its private key from **My Certificates** in Keychain Access. [Export from Keychain Access](https://support.apple.com/guide/keychain-access/import-and-export-keychain-items-kyca35961/mac) · [Create a Developer ID certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)
 
-Set these two secrets in the **Infinigame** repository. Use the path to your exported file in the first command. The second prompts for that file’s password. CI uses the existing `NOTARIZATION_*` secrets to submit the signed app to Apple. [Infinigame repository secrets](https://github.com/MikeMcQuaid/Infinigame/settings/secrets/actions)
+Set the Developer ID profile and these two certificate secrets in the **Infinigame** repository. Use the path to your exported file in the first command. The second prompts for that file’s password. CI uses the existing `NOTARIZATION_*` secrets to submit the signed app to Apple. [Infinigame repository secrets](https://github.com/MikeMcQuaid/Infinigame/settings/secrets/actions)
 
 ```sh
 base64 -i "$HOME/Downloads/DeveloperID.p12" |
@@ -72,6 +114,7 @@ gh secret set DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD --repo MikeMcQuaid/I
 | `APP_STORE_CERTIFICATES_PASSWORD` | That export's password |
 | `INFINIGAME_APP_STORE_IOS_PROFILE` | Base64-encoded iOS App Store profile for this game's bundle identifier |
 | `INFINIGAME_APP_STORE_MACOS_PROFILE` | Base64-encoded Mac App Store profile for the same bundle identifier |
+| `INFINIGAME_DEVELOPER_ID_MACOS_PROFILE` | Base64-encoded Developer ID profile with the same iCloud container for the direct Mac download |
 
 Both platforms use the same team API key. To replace it, go to **App Store Connect > Users and Access > Integrations > Team Keys**, generate a key with upload access and download its `.p8`. Update the three corresponding `NOTARIZATION_*` secrets together. [Apple’s team API key guide](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/)
 
@@ -90,7 +133,7 @@ Require these two **GitHub Actions** checks in the default branch ruleset.
 
 | Required status check | What it verifies |
 |---|---|
-| `Windows` | Unity builds and packages both the Windows and Steam Deck players. |
+| `Windows` | Unity builds and packages both the Windows and Steam Deck players. On PRs it also exercises cloud save slots in EditMode and PlayMode. |
 | `macOS and iOS` | Signs and validates the macOS and iOS TestFlight packages with Apple, checks tester groups and release notes and builds the Developer ID-signed Mac ZIP. |
 
 Once the checks appear on a PR, open **Settings > Rules > Rulesets > Default Branch** and select the two names above with **GitHub Actions** as the source. Replace the old `platforms / …` checks in the same edit. Remove **Check TestFlight signing** if it is still required. [Default Branch ruleset](https://github.com/MikeMcQuaid/Infinigame/settings/rules/27675799)
@@ -109,7 +152,7 @@ For signing or upload failures, inspect the job log with `gh run view RUN_ID --l
 
 On each push to `main`, Actions keeps **Infinigame-Windows** (also for Steam Deck and SteamVR) and **Infinigame-macOS** for 90 days. Both game ZIPs carry the Unity version and the commit count used as the starting point for Apple build numbers. The run summary links to that run’s downloads and gives the corresponding macOS TestFlight number. Retries keep previously uploaded artifacts. The README uses nightly.link to follow the latest successful run.
 
-For the direct Mac download, CI copies the app from the TestFlight archive and removes the embedded App Store profile from that copy. It signs Unity’s libraries and plug-ins with Developer ID, then signs the app with the hardened runtime and the entitlements in `.github/macOS.entitlements`. On a same-repository PR or a manual check, CI verifies the signed app and packages the ZIP on the runner. Only a push to `main` submits the app to Apple for notarisation, staples the ticket, checks the staged copy with Gatekeeper and publishes the download. The download can succeed independently of App Store validation or tester distribution. Both desktop downloads are Actions artifacts served by nightly.link. [Apple’s notarisation guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+For the direct Mac download, CI copies the app from the TestFlight archive and replaces its embedded App Store profile with the iCloud-enabled Developer ID profile. It signs Unity’s libraries and plug-ins with Developer ID, then signs the app with the hardened runtime and the entitlements in `.github/macOS.entitlements`. On a same-repository PR or a manual check, CI verifies the signed app and packages the ZIP on the runner. Only a push to `main` submits the app to Apple for notarisation, staples the ticket, checks the staged copy with Gatekeeper and publishes the download. The download can succeed independently of App Store validation or tester distribution. Both desktop downloads are Actions artifacts served by nightly.link. [Apple’s notarisation guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
 Windows builds and packages both Windows players in one Unity invocation on Linux. The Apple job can start at the same time on its own runner. TestFlight distribution depends only on the Apple job. macOS and iOS share one Mac runner, editor installation, Bee cache and speech build directory. Each Unity invocation restores its own target’s `Library`. The iOS archive also caches native IL2CPP objects by Unity dependencies, Xcode, SDK, runner image and generated C++ sources. [GameCI caching](https://game.ci/docs/github/builder/#caching) · [GitHub cache access](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache)
 

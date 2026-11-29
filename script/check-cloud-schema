@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Check the save fields in the repository's CloudKit schema."""
+import re
+import sys
+from pathlib import Path
+
+if len(sys.argv) != 1:
+    sys.exit("Usage: script/check-cloud-schema")
+
+schema = Path(__file__).resolve().parents[1] / ".github/Infinigame.ckdb"
+slot = re.search(r'\bRECORD TYPE\s+"?ExpeditionSlot"?\s*\(([^)]*)\)', schema.read_text())
+for name, kind in [("deleted", "INT64"), ("payload", "ASSET")]:
+    if not slot or not re.search(rf'(?:^|,)\s*"?{name}"?\s+{kind}\b', slot[1]):
+        sys.exit(f"{schema.name}: missing ExpeditionSlot.{name} of type {kind}")
+print("Checked the save fields in the repository schema.")

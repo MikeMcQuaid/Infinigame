@@ -1,0 +1,6 @@
+DEFINE SCHEMA
+
+    RECORD TYPE ExpeditionSlot (
+        "deleted" INT64,
+        "payload" ASSET
+    );

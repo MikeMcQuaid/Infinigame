@@ -69,14 +69,29 @@ fi
 bundle_id=com.mikemcquaid.Infinigame
 archive="Build/TestFlight/$platform.xcarchive"
 if [[ "$direct_download" == true ]]; then
-  team=$(plutil -extract ApplicationProperties.Team raw "$archive/Info.plist")
-else
-  base64 --decode <<<"${profile:?Missing App Store profile}" > "$scratch/profile"
-  security cms -D -i "$scratch/profile" > "$scratch/profile.plist"
-  uuid="$(/usr/libexec/PlistBuddy -c 'Print UUID' "$scratch/profile.plist")"
-  team="$(/usr/libexec/PlistBuddy -c 'Print TeamIdentifier:0' "$scratch/profile.plist")"
-  application="$(/usr/libexec/PlistBuddy -c "Print Entitlements:$identifier_key" "$scratch/profile.plist")"
-  [[ "$application" == ?*.* && "${application#*.}" == "$bundle_id" ]] || { echo "The provisioning profile must be for $bundle_id." >&2; exit 1; }
+  profile=${DEVELOPER_ID_PROFILE:?Set INFINIGAME_DEVELOPER_ID_MACOS_PROFILE to the iCloud-enabled Developer ID provisioning profile}
+fi
+base64 --decode <<<"${profile:?Missing App Store profile}" > "$scratch/profile"
+security cms -D -i "$scratch/profile" > "$scratch/profile.plist"
+uuid="$(/usr/libexec/PlistBuddy -c 'Print UUID' "$scratch/profile.plist")"
+team="$(/usr/libexec/PlistBuddy -c 'Print TeamIdentifier:0' "$scratch/profile.plist")"
+application="$(/usr/libexec/PlistBuddy -c "Print Entitlements:$identifier_key" "$scratch/profile.plist")"
+[[ "$application" == ?*.* && "${application#*.}" == "$bundle_id" ]] || { echo "The provisioning profile must be for $bundle_id." >&2; exit 1; }
+python3 - "$scratch/profile.plist" <<'PYTHON'
+import fnmatch
+import plistlib
+import sys
+with open(sys.argv[1], 'rb') as profile:
+    entitlements = plistlib.load(profile)['Entitlements']
+for key, value in [('icloud-container-identifiers', 'iCloud.com.mikemcquaid.Infinigame'), ('icloud-services', 'CloudKit')]:
+    patterns = entitlements.get('com.apple.developer.' + key, [])
+    if isinstance(patterns, str):
+        patterns = [patterns]
+    if not any(fnmatch.fnmatchcase(value, pattern) for pattern in patterns):
+        sys.exit('Renew the Infinigame provisioning profile with CloudKit and the shared iCloud container enabled.')
+PYTHON
+if [[ "$direct_download" == true && "$team" != "$(plutil -extract ApplicationProperties.Team raw "$archive/Info.plist")" ]]; then
+  echo 'The Developer ID profile must match the archive team.' >&2; exit 1
 fi
 keychain_password="$(uuidgen)"
 signing_started=true
@@ -108,7 +123,11 @@ if [[ "$direct_download" == true ]]; then
   umask 022
   app="$scratch/Infinigame.app"
   /usr/bin/ditto "$archive/Products/$(plutil -extract ApplicationProperties.ApplicationPath raw "$info")" "$app"
-  rm -f "$app/Contents/embedded.provisionprofile"
+  cp "$scratch/profile" "$app/Contents/embedded.provisionprofile"
+  cp .github/macOS.entitlements "$scratch/download.entitlements"
+  /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $application" \
+    -c "Add :com.apple.developer.team-identifier string $team" \
+    -c 'Add :com.apple.developer.icloud-container-environment string Production' "$scratch/download.entitlements"
   # Only the app needs entitlements. Its signature seals the nested code.
   sign=(--force --sign "$identity" --keychain "$keychain" --timestamp --options runtime)
   find "$app/Contents/Frameworks" "$app/Contents/PlugIns" -depth ! -type l \
@@ -116,8 +135,9 @@ if [[ "$direct_download" == true ]]; then
   while IFS= read -r -d '' item; do
     codesign "${sign[@]}" "$item"
   done < "$scratch/nested-code"
-  codesign "${sign[@]}" --entitlements "$PWD/.github/macOS.entitlements" "$app"
+  codesign "${sign[@]}" --entitlements "$scratch/download.entitlements" "$app"
   codesign --verify --deep --strict "$app"
+  script/lib/verify-cloud-app "$app" "$uuid" "$scratch"
   if [[ "$1" == --sign-download ]]; then
     script/package macOS "$app" --signed
     exit 0
@@ -147,7 +167,7 @@ if [[ "$1" == --dry-run || "$1" == --verify ]]; then destination='export'; fi
 plutil -create xml1 "$scratch/export.plist"
 /usr/libexec/PlistBuddy -c 'Add :method string app-store-connect' \
   -c "Add :destination string $destination" -c 'Add :signingStyle string manual' \
-  -c 'Add :signingCertificate string Apple Distribution' -c "Add :teamID string $team" \
+  -c 'Add :iCloudContainerEnvironment string Production' -c 'Add :signingCertificate string Apple Distribution' -c "Add :teamID string $team" \
   -c 'Add :manageAppVersionAndBuildNumber bool false' \
   -c "Add :testFlightInternalTestingOnly bool $internal" \
   -c 'Add :provisioningProfiles dict' \
@@ -197,6 +217,7 @@ xcodebuild -exportArchive -archivePath "$archive" \
 if [[ "$1" == --verify ]]; then
   packages=(Build/TestFlight/export/"$platform"/*."$binary_extension")
   [[ ${#packages[@]} == 1 && -f "${packages[0]}" ]] || { echo "Expected one signed .$binary_extension" >&2; exit 1; }
+  script/lib/verify-cloud-app "${packages[0]}" "$uuid" "$scratch"
   API_PRIVATE_KEYS_DIR="$scratch" xcrun altool --validate-app -f "${packages[0]}" -t "$altool_platform" \
     --apiKey "$APP_STORE_KEY_ID" --apiIssuer "$APP_STORE_ISSUER_ID"
 fi

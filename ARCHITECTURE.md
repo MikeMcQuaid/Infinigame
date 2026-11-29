@@ -43,6 +43,8 @@ Detail tiers are Unity quality levels (Mobile, VR, PC), with per-platform defaul
 
 `Progression` owns XP thresholds and the five upgrade ranks. `Game` awards combat, objective and discovery XP, pauses for a compulsory five-attribute level screen with confirmation and checkpoints progression at mission completion. `Campaign` separates the three Earth burrows, surface flight and orbital recovery. Version-three saves migrate earlier mission numbers without changing equipment bit positions.
 
+On Apple builds, `CloudSaves` reconciles each local expedition file against the last synchronised copy and one private CloudKit record. A record with an empty payload and a deletion flag represents a deleted slot. Concurrent edits are resolved at the title menu and the world reloads from the selected save. The native bridge checks the Apple Account and CloudKit change tag before uploading. [Signing and schema](CI.md#enable-shared-icloud-saves)
+
 Earth fronts and colonies have regional identifiers. `Frontier` assigns surface positions to the nearest of three brood sites, simulates each population and builds a shipyard with the third Earth factory and every factory on later worlds. New slots choose a fresh seed; the same stored seed still generates the same system. The first ship waits just above the atmospheric boundary. Detecting, recalling and boarding it require the orbital drive issued at the regional shipyard. Changing a mission does not rebuild unchanged factory models. Newly assembled units clone a prepared model and become the patrol itself.
 
 ## A frame

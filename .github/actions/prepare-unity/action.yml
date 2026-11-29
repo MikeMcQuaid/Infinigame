@@ -32,8 +32,11 @@ runs:
       run: |
         hub='/Applications/Unity Hub.app/Contents/MacOS/Unity Hub'
         [[ -x "$hub" ]] || brew install --cask unity-hub
-        "$hub" -- --headless install --version "$EDITOR_VERSION" --changeset "$EDITOR_REVISION" \
-          --architecture "$(uname -m)" --module mac-il2cpp ios --childModules
+        command -v unity >/dev/null || brew install --cask unity-cli
+        mkdir -p /Applications/Unity/Hub/Editor
+        unity install-path --set /Applications/Unity/Hub/Editor --non-interactive
+        unity install "$EDITOR_VERSION" --changeset "$EDITOR_REVISION" --architecture "$(uname -m)" \
+          --module mac-il2cpp ios --child-modules --accept-eula --yes --non-interactive
     - name: Cache the Unity incremental compiler (Bee)
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:

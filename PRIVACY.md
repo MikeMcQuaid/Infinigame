@@ -1,12 +1,12 @@
 # Infinigame privacy policy
 
-Last updated: 21 November 2026.
+Last updated: 29 November 2026.
 
 Infinigame is developed by Mike McQuaid. This policy covers the game, including its iPhone and iPad beta. It has no developer-operated player account service, advertising or tracking analytics. Unity Analytics, Ads and cloud diagnostics are disabled. The developer does not automatically receive your saved games or conversations.
 
 ## Saved games and settings
 
-The game stores progress, world state, journal entries, companion conversations and preferences on your device. Diagnostic and performance logs may also be stored locally. These are not uploaded to the developer by the game. Device backups follow your system and storage provider settings.
+The game stores progress, world state, journal entries, companion conversations and preferences on your device. Diagnostic and performance logs may also be stored locally. These are not uploaded to the developer by the game. On iPhone, iPad and provisioned Mac builds, the three expedition saves also sync to your Apple Account’s private iCloud database. These include your progress, journal, saved companion conversations and generated expedition wording. A slot’s difficulty and look sensitivity travel with it. Model credentials, diagnostic logs and device-wide preferences stay outside the sync. Device backups follow your system and storage provider settings.
 
 Optional AI account details are kept separately from saved games. On iPhone and iPad, API keys and sign-in tokens are stored in Keychain. Desktop versions store them in a local account file and may also use provider credentials from the environment or provider command-line tools. No developer API key is bundled with the game.
 
@@ -34,7 +34,7 @@ I use beta diagnostics and information you send me to investigate problems, repl
 
 You can play without configuring an AI provider. To remove stored credentials, open **Expedition language model** on the title screen or in Settings, select the connected provider and choose **Disconnect language model**. On desktop, separately remove any environment credentials or sign out of command-line tools the game can use. Revoke keys or sign-in access with the provider to stop their use completely. Removing credentials does not remove saved dialogue or information already received by a provider.
 
-You can deny or revoke microphone and speech recognition permission in system settings and use typed input instead. Deleting the iOS app removes its local saves and preferences; offloading retains them. Keychain entries can survive app deletion, so remove credentials in the game first. Desktop saves, account files, exported logs and device backups must be removed separately when no longer needed.
+You can deny or revoke microphone and speech recognition permission in system settings and use typed input instead. To remove a synced expedition, delete its slot in the game while connected to iCloud. Deleting the iOS app removes its local saves and preferences and leaves iCloud saves available on your other devices; offloading retains them. Keychain entries can survive app deletion, so remove credentials in the game first. Desktop saves, account files, exported logs and device backups must be removed separately when no longer needed.
 
 Contact [Mike McQuaid](mailto:mike@mikemcquaid.com) with privacy questions or requests to access, correct or delete information you have sent me. Depending on your location, you may also have rights to object to or restrict processing and complain to your data protection authority. I cannot delete data held solely on your devices or by other providers. Avoid including API keys or private conversations in public issues. Changes to this policy will appear here with an updated date.
 

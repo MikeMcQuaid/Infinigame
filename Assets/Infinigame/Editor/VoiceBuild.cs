@@ -25,7 +25,8 @@ namespace Infinigame.Editor
             Run("/usr/bin/xcrun", "clang++", "-dynamiclib", "-fobjc-arc", "-arch", "arm64", "-arch", "x86_64",
                 "-mmacosx-version-min=10.15", "-install_name", "@rpath/libInfinigameVoice.dylib",
                 "-framework", "Foundation", "-framework", "AVFoundation", "-framework", "Speech",
-                "Assets/Plugins/iOS/InfinigameVoice.mm", "-o", Path.Combine(plugins, "libInfinigameVoice.dylib"));
+                "-framework", "CloudKit", "-framework", "Security",
+                "Assets/Plugins/iOS/InfinigameCloud.mm", "Assets/Plugins/iOS/InfinigameVoice.mm", "-o", Path.Combine(plugins, "libInfinigameVoice.dylib"));
         }
         [PostProcessBuild(100)] public static void Finish(BuildTarget target, string path)
         {
@@ -70,6 +71,9 @@ namespace Infinigame.Editor
                 plist.WriteToFile(plistPath);
                 Run("script/build-number", plistPath);
                 string projectPath = PBXProject.GetPBXProjectPath(path); var project = new PBXProject(); project.ReadFromFile(projectPath);
+                File.Copy(".github/iOS.entitlements", Path.Combine(path, "Infinigame.entitlements"), true);
+                project.SetBuildProperty(project.GetUnityMainTargetGuid(), "CODE_SIGN_ENTITLEMENTS", "Infinigame.entitlements");
+                project.AddFrameworkToProject(project.GetUnityFrameworkTargetGuid(), "CloudKit.framework", false);
                 project.AddFrameworkToProject(project.GetUnityFrameworkTargetGuid(), "SafariServices.framework", false);
                 project.AddFrameworkToProject(project.GetUnityFrameworkTargetGuid(), "Speech.framework", false);
                 project.AddFrameworkToProject(project.GetUnityFrameworkTargetGuid(), "AVFoundation.framework", false);
