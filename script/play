@@ -11,7 +11,9 @@ cd "$(dirname "$0")/.."
 source script/lib/burst
 app=Build/Infinigame.app
 stamp=Build/.macos-build-complete
-if [ ! -d $app ] || [ ! -f "$stamp" ] || [ -n "$(find Assets Packages ProjectSettings ThirdParty/Festival script/build script/lib/build-target script/lib/burst script/build-speech STORY.md MISSIONS.md FACTIONS.md COLONIES.md -newer "$stamp" -print -quit)" ] ||
+if [ ! -d $app ] || [ ! -f "$stamp" ] || [ -n "$(find Assets Packages ProjectSettings ThirdParty/Festival script/build script/lib/build-target script/lib/burst script/lib/mac-icon script/build-speech STORY.md MISSIONS.md FACTIONS.md COLONIES.md -newer "$stamp" -print -quit)" ] ||
+  ! cmp -s Build/mac-player-icon.icns "$app/Contents/Resources/PlayerIcon.icns" ||
+  [[ "$(plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist" 2>/dev/null)" != PlayerIcon.icns ]] ||
   { burst_required && [ -z "$(burst_library StandaloneOSX || true)" ]; }; then
   script/build
 fi

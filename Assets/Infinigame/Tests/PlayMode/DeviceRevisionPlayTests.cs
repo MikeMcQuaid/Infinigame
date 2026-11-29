@@ -188,6 +188,39 @@ namespace Infinigame.Tests
             Assert.Greater(math.distance(centre, Player.ship.position), rock.radius + Combat.ShipRadius);
         }
 
+        [UnityTest] public IEnumerator PatrolDogsWalkClearOfTheFactoryDoor()
+        {
+            game.Jump(Campaign.FirstBurrow);
+            float3 up = Body.FindLanding(121), site = up * Body.GroundRadius(up);
+            Stand(up, World(up));
+            var front = game.Frontier.Local;
+            front.factory = true; front.dogs = 1;
+            game.Colonies.Add(new Colony { world = Home, region = front.region, site = site });
+            game.Battle.Foes.Clear();
+            var step = (System.Action<float>)System.Delegate.CreateDelegate(typeof(System.Action<float>), game.Frontier, "DrawUnits");
+            step(0);
+            var dog = GameObject.Find("Robodog patrol").transform;
+            Assert.Less(math.dot((float3)dog.position + Solar.Anchor - site, up), -1.5f, "The dog starts beneath the printer bed");
+            Vector3 forward = Quaternion.FromToRotation(Vector3.up, up) * Vector3.forward;
+            float previous = 0;
+            for (int i = 0; i < 135; i++)
+            {
+                step(0.05f);
+                float distance = Vector3.Dot(dog.position + (Vector3)(Solar.Anchor - site), forward);
+                if (i == 14)
+                {
+                    Assert.That(math.dot((float3)dog.position + Solar.Anchor - site, up), Is.InRange(-1.4f, 0f));
+                    Assert.AreEqual(0, distance, 0.02f);
+                    var sparks = typeof(Effects).GetField("sparkCount", BindingFlags.NonPublic | BindingFlags.Instance);
+                    Assert.Greater((int)sparks.GetValue(game.Effects), 0, "The printer emits particles while the dog rises");
+                }
+                Assert.GreaterOrEqual(distance, previous - 0.015f);
+                previous = distance;
+            }
+            Assert.Greater(previous, 13, "Patrol should keep walking past the kennel threshold");
+            yield return null;
+        }
+
         [UnityTest] public IEnumerator TheYardLaunchesItsPilotedShipIntoOrbitWhileYouAreOnFoot()
         {
             game.Jump(Campaign.FirstBurrow);
@@ -201,7 +234,14 @@ namespace Infinigame.Tests
             var escort = GameObject.Find("Fleet escort");
             Assert.IsNotNull(escort);
             Assert.IsNotNull(escort.transform.Find("Robot pilot"));
-            Assert.Less(math.distance((float3)escort.transform.position + Solar.Anchor, site), 2);
+            float3 up = math.normalize(site);
+            Assert.Less(math.dot((float3)escort.transform.position + Solar.Anchor - site, up), -0.6f, "The ship starts under its berth");
+            Assert.IsFalse(escort.transform.Find("Patrol drive").gameObject.activeSelf);
+            for (int i = 0; i < 15; i++) step(0.05f);
+            float3 rise = (float3)escort.transform.position + Solar.Anchor - site;
+            Assert.That(math.dot(rise, up), Is.InRange(-0.6f, 0.4f));
+            Assert.Less(math.length(Walker.Project(rise, up)), 0.02f);
+            Assert.IsFalse(escort.transform.Find("Patrol drive").gameObject.activeSelf);
             for (int i = 0; i < 600; i++) step(0.05f);
             Assert.Greater(math.length((float3)escort.transform.position + Solar.Anchor), Body.radius * Shapes.AirTop(Body));
             yield return null;
@@ -640,9 +680,8 @@ namespace Infinigame.Tests
             var normal = math.normalize(site);
             var emerging = (float3)dogs[0].transform.position + Solar.Anchor;
             Assert.Less(math.length(Infinigame.Core.Walker.Project(emerging - (float3)Models.Kennel(site), normal)), 1, "The deployed robodog leaves the workshop alongside the berth");
-            Stand(math.normalize(site - World(normal) * 14), World(normal));
-            Player.walker.position += normal * 9; Player.walker.grounded = false;
-            yield return Press(new Controls { look = new Vector2(0, -30) });
+            float3 door = Quaternion.FromToRotation(Vector3.up, normal) * Vector3.forward;
+            Stand(math.normalize((float3)Models.Kennel(site) + door * 6), -door);
             var light = new GameObject("Factory review light").AddComponent<Light>();
             light.type = LightType.Directional; light.intensity = 2; light.transform.rotation = Camera.main.transform.rotation;
             yield return Seconds(0.5f);

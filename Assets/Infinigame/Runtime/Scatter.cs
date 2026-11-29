@@ -64,7 +64,7 @@ namespace Infinigame
         int tier = -1, growing;
         float floor;
         readonly Dictionary<int3, float> wounds = new Dictionary<int3, float>();
-        readonly Dictionary<int3, (float time, int stage)> felled = new Dictionary<int3, (float, int)>();
+        readonly Dictionary<int3, (float time, int stage, float angle)> felled = new Dictionary<int3, (float, int, float)>();
         readonly Instances[] broken = { new Instances(), new Instances(), new Instances() };
         Mesh[][] brokenTrees, boughs;
         readonly List<(Matrix4x4 matrix, Layer layer, int stage, float time)> debris = new List<(Matrix4x4, Layer, int, float)>();
@@ -125,7 +125,25 @@ namespace Infinigame
             int cut = math.min(previous + damage >= 80 ? 2 : 3, (int)((previous + damage) / 20));
             for (int stage = first; stage < cut; stage++) ScatterPiece(tree, layer, stage);
             wounds[key] = previous + damage;
-            if (previous + damage >= 80) felled[key] = (Time.time, math.max(first, cut) - 1);
+            if (previous + damage >= 80)
+            {
+                int stage = math.max(first, cut) - 1;
+                felled[key] = (Time.time, stage, RestingAngle(tree, stage));
+            }
+        }
+
+        float RestingAngle(Matrix4x4 tree, int stage)
+        {
+            float length = stage < 0 ? 10 : brokenTrees[stage][0].bounds.max.y;
+            float angle = 150;
+            for (int i = 1; i <= 2; i++)
+            {
+                float span = length * i * 0.5f;
+                float3 up = math.normalize((float3)tree.MultiplyPoint3x4(Vector3.left * span));
+                float rise = tree.inverse.MultiplyPoint3x4(up * body.GroundRadius(up)).y;
+                angle = Mathf.Min(angle, 90 - Mathf.Atan2(rise, span) * Mathf.Rad2Deg);
+            }
+            return angle;
         }
 
         readonly HashSet<NodeId> near = new HashSet<NodeId>();
@@ -287,7 +305,7 @@ namespace Infinigame
                             else if (felled.TryGetValue(key, out var fall))
                             {
                                 float age = Mathf.Clamp01((Time.time - fall.time) / 1.35f);
-                                var fallen = thing * Matrix4x4.Rotate(Quaternion.AngleAxis(87 * age * age, Vector3.forward));
+                                var fallen = thing * Matrix4x4.Rotate(Quaternion.AngleAxis(fall.angle * age * age, Vector3.forward));
                                 (fall.stage < 0 ? layer.whole : broken[fall.stage]).Add(fallen);
                                 if (age > 0.5f) broken[2].Add(thing);
                             }
@@ -317,8 +335,10 @@ namespace Infinigame
                 float age = Time.time - piece.time;
                 if (age >= 3) { debris.RemoveAt(i); continue; }
                 float pivot = piece.stage < 0 ? 0.12f : 7.5f - piece.stage * 3;
-                float ground = math.max(0.15f, pivot + 2.4f * age - 4.9f * age * age);
                 float tumble = math.min(age, 1.5f);
+                float3 landing = math.normalize((float3)piece.matrix.MultiplyPoint3x4(new Vector3(tumble * 0.7f, 0, tumble * 0.28f)));
+                float floorY = piece.matrix.inverse.MultiplyPoint3x4(landing * body.GroundRadius(landing)).y;
+                float ground = math.max(floorY + 0.05f, pivot + 2.4f * age - 4.9f * age * age);
                 var motion = Matrix4x4.TRS(new Vector3(tumble * 0.7f, ground, tumble * 0.28f),
                     Quaternion.Euler(24 * tumble, 7 * tumble, 65 * tumble), Vector3.one * Mathf.Clamp01((3 - age) * 2));
                 var matrix = piece.matrix * motion * Matrix4x4.Translate(Vector3.down * pivot);
@@ -337,42 +357,44 @@ namespace Infinigame
             return true;
         }
 
-        // A blast has left a crater: whatever grew in reach of it is gone, and the ground round it is sown afresh.
-        public void Clear(float4 crater)
+        public void Clear(Blast blast, bool damage)
         {
+            float reach = TerrainNoise.Reach(blast);
             foreach (var layer in layers)
             {
-                float reach = 1.1f * crater.w, cellSize = QuadtreeLod.NodeSize(body.radius, layer.depth);
-                if (layer.name == "conifer tree")
-                {
-                    foreach (var cell in layer.cells.Values)
-                    {
-                        if (cell.things == null || math.distance(math.normalizesafe((float3)cell.centre), crater.xyz) * body.radius > cellSize + crater.w + 1) continue;
-                        foreach (var tree in cell.things)
-                        {
-                            Vector3 foot = tree.GetColumn(3);
-                            if (math.distance(math.normalizesafe((float3)foot), crater.xyz) * body.radius > crater.w + 1) continue;
-                            var key = TreeKey(foot); wounds.TryGetValue(key, out float hurt); DamageTree(tree, layer, hurt, math.max(12, crater.w * 8));
-                        }
-                    }
-                    continue;
-                }
+                bool trees = layer.name == "conifer tree";
+                float extent = reach + (trees ? layer.height * layer.size.y : 0);
+                float cellSize = QuadtreeLod.NodeSize(body.radius, layer.depth);
                 foreach (var cell in layer.cells.Values)
                 {
-                    if (math.distance(math.normalizesafe((float3)cell.centre), crater.xyz) * body.radius > cellSize + reach) continue;
+                    if (math.distance(math.normalizesafe((float3)cell.centre), blast.crater.xyz) * body.radius > cellSize + extent) continue;
                     if (cell.growing != null) { cell.growing = null; growing--; }
                     if (cell.things == null) continue;
                     int survivors = 0;
-                    for (int i = 0; i < cell.things.Length; i++)
+                    foreach (var original in cell.things)
                     {
-                        var plant = cell.things[i];
-                        if (math.distance(math.normalizesafe((float3)(Vector3)plant.GetColumn(3)), crater.xyz) * body.radius <= reach)
+                        var plant = original;
+                        Vector3 foot = plant.GetColumn(3);
+                        float3 up = math.normalizesafe((float3)foot);
+                        float distance = math.distance(up, blast.crater.xyz) * body.radius;
+                        if (distance <= extent)
                         {
-                            if (layer.name == "tussock of grass" && cutGrass.Add(TreeKey(plant.GetColumn(3)))) ScatterPiece(plant, layer, -1);
-                            continue;
+                            var key = TreeKey(foot);
+                            if (damage && !trees && distance <= 1.1f * blast.crater.w)
+                            {
+                                if (layer.name == "tussock of grass" && cutGrass.Add(key)) ScatterPiece(plant, layer, -1);
+                                continue;
+                            }
+                            if (distance <= reach) plant.SetColumn(3, new float4(up * (body.GroundRadius(up) - 0.1f), 1));
+                            if (trees && felled.TryGetValue(key, out var fall))
+                                felled[key] = (fall.time, fall.stage, RestingAngle(plant, fall.stage));
+                            else if (damage && trees && distance <= blast.crater.w + 1)
+                            {
+                                wounds.TryGetValue(key, out float hurt);
+                                DamageTree(plant, layer, hurt, math.max(12, blast.crater.w * 8));
+                            }
                         }
-                        if (survivors != i) cell.things[survivors] = plant;
-                        survivors++;
+                        cell.things[survivors++] = plant;
                     }
                     if (survivors != cell.things.Length) Array.Resize(ref cell.things, survivors);
                 }

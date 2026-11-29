@@ -11,7 +11,7 @@ namespace Infinigame
     public class Arms : MonoBehaviour
     {
         [NonSerialized] public Game game;
-        Transform hands, wristWeapons, activeModule, railCharge;
+        Transform hands, wristWeapons, railCharge;
         readonly Dictionary<Gear, Transform> wristPorts = new Dictionary<Gear, Transform>();
         float crackle;
         bool aligning;
@@ -54,7 +54,7 @@ namespace Infinigame
         public Pose Muzzle(Weapon weapon)
         {
             if (wristPorts.TryGetValue(weapon.needs, out var port)) return new Pose(port.position, port.rotation);
-            var fist = Fist(1);
+            var fist = Fist(weapon.melee && !DeviceControls.VR ? 1 - game.Player.PunchHand : 1);
             return fist != null ? new Pose(fist.TransformPoint(0, 0, 0.22f), fist.rotation)
                 : new Pose(game.Player.Position - game.System.Anchor, Quaternion.identity);
         }
@@ -81,7 +81,9 @@ namespace Infinigame
             foreach (var weapon in Combat.Arms)
             {
                 var module = wristWeapons.Find(weapon.name);
-                if (module != null) wristPorts.Add(weapon.needs, module.Find("Port"));
+                if (module == null) continue;
+                module.localScale = Vector3.zero;
+                wristPorts.Add(weapon.needs, module.Find("Port"));
             }
         }
         public void TrackGloves()
@@ -105,11 +107,15 @@ namespace Infinigame
         {
             if (hands == null) return;
             var module = !game.Player.flying && game.Player.Armed && wristPorts.TryGetValue(game.Player.Weapon.needs, out var port) ? port.parent : null;
-            if (module != activeModule)
+            foreach (var aperture in wristPorts.Values)
             {
-                if (activeModule != null) activeModule.gameObject.SetActive(false);
-                if (module != null) module.gameObject.SetActive(true);
-                activeModule = module;
+                var attachment = aperture.parent;
+                float travel = Mathf.MoveTowards(attachment.localScale.z, attachment == module ? 1 : 0, 7 * Time.deltaTime);
+                if (attachment.gameObject.activeSelf != (travel > 0)) attachment.gameObject.SetActive(travel > 0);
+                if (travel == attachment.localScale.z) continue;
+                float extension = Mathf.SmoothStep(0, 1, travel);
+                attachment.localPosition = new Vector3(0, -0.055f, -0.10f) * (1 - extension);
+                attachment.localScale = new Vector3(1, extension, travel);
             }
             bool charging = module == railCharge.parent && game.Battle.Charging && !game.Paused && !game.Player.SystemView && !game.Hermit.Talking && !game.ShowControls && !game.Dead;
             railCharge.gameObject.SetActive(charging);
@@ -123,20 +129,11 @@ namespace Infinigame
                     part.gameObject.layer = aligning ? LayerMask.NameToLayer("UI") : hands.gameObject.layer;
             }
             hands.gameObject.SetActive(adjusting || DeviceControls.VR && !game.Player.flying && !game.Player.ThirdPerson && !game.Player.SystemView && !game.Title && !game.Dead && !game.Frontier.Collapsing && game.Player.Has(Gear.Suit));
-            if (DeviceControls.VR) return;
-            float punch = game.Player.Weapon.melee ? math.saturate(1 - (Time.time - game.Battle.Fired) / 0.25f) : 0;
-            for (int i = 0; i < 2; i++)
+            if (!DeviceControls.VR && !game.Player.Powered && !game.Player.flying && !game.Title && !game.Dead && Time.time >= crackle)
             {
-                float side = i == 0 ? -1 : 1;
-                float strike = ((int)(game.Battle.Fired * 10) % 2 == i) ? punch : punch * 0.2f;
-                float raised = game.Player.Weapon.rail ? 0.09f : game.Player.Weapon.beam ? 0.04f : game.Player.Weapon.homing > 0 ? -0.06f : 0;
-                gauntlets[i].localPosition = Vector3.Lerp(gauntlets[i].localPosition, new Vector3(side * (0.29f - strike * 0.12f), -0.25f + raised + strike * 0.08f, 0.46f + strike * 0.38f), 1 - math.exp(-24 * Time.deltaTime));
-                gauntlets[i].localRotation = Quaternion.Slerp(gauntlets[i].localRotation, Quaternion.Euler(game.Player.Weapon.beam ? -65 : -strike * 22, -side * strike * 18, game.Player.Weapon.rail ? side * 75 : side * strike * 15), 1 - math.exp(-20 * Time.deltaTime));
-                if (!game.Player.Powered && !game.Player.flying && !game.Title && !game.Dead && Time.time >= crackle)
-                    game.Effects.Crackle((float3)Fist(i).position + game.System.Anchor);
+                for (int i = 0; i < 2; i++) game.Effects.Crackle((float3)Fist(i).position + game.System.Anchor);
+                crackle = Time.time + 0.08f;
             }
-            if (Time.time >= crackle) crackle = Time.time + 0.08f;
-            hands.localPosition = new Vector3(0, math.sin(Time.time * 8) * math.min(math.length(game.Player.Velocity), 8) * 0.001f, game.Player.Weapon.melee ? punch * 0.2f : -punch * 0.025f);
         }
     }
 }

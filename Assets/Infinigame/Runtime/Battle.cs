@@ -518,6 +518,7 @@ namespace Infinigame
                 if (flying && weapon.beam) beamSlot = slot;
                 if (!weapon.beam) game.Sounds.Shot(weapon.voice);
                 if (flying && weapon.pellets == 1) left = !left;
+                if (weapon.melee && fists == null) player.Punch(1 - player.PunchHand);
                 Fired = Time.time;
             }
 

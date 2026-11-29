@@ -27,6 +27,13 @@ namespace Infinigame.Core
                 { hit = true; joined[i] = false; velocities[i] += math.normalizesafe(step) * math.min(25, force * 0.12f); }
             return hit;
         }
+        public bool GroundMoved(BodyDescriptor body)
+        {
+            if (body.kind != BodyKind.Station)
+                for (int i = 0; i < positions.Length; i++)
+                    if (math.abs(body.GroundRadius(math.normalizesafe(positions[i])) - floors[i]) > 0.025f) return true;
+            return false;
+        }
         public void Step(BodyDescriptor body, float dt, float radius)
         {
             for (int i = 0; i < positions.Length; i++)

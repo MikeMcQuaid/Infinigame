@@ -22,7 +22,7 @@ On Valve Index, finger tracking lets you see your armoured fingers curl as you c
 
 ## 🐾 A colony that carries on without you
 
-Clear a foothold and build a factory. Its first robodog steps off the assembly line and starts patrolling. Call one along on the way to your next burrow and it will guard the entrance while you go inside. Back on the surface, your colony keeps replacing its losses. Once it has a shipyard, robodog pilots can join you in orbit.
+Clear a foothold and build a factory. Its first robodog steps off the assembly line and starts patrolling. At your third burrow, one joins you on the approach and guards the entrance while you go inside. Back on the surface, your colony keeps replacing its losses. Once it has a shipyard, robodog pilots can join you in orbit.
 
 ## 🚀 From the treetops to orbit
 

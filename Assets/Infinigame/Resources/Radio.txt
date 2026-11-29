@@ -40,7 +40,7 @@
 2	factoryCore	ARM THE FIRST DEMOLITION AND ESCAPE THE BLAST
 2	factoryLand	LAND ON CLEAR SURFACE GROUND TO BUILD
 2	factoryMind	Kill the living mind to release the robodogs’ full strength.
-2	factoryPack	Its robodogs hunt the brood. From your third burrow, call a surface escort from the expedition summary.
+2	factoryPack	Its robodogs hunt the brood. From your third burrow, one will follow you on the surface.
 2	followMind	FOLLOW THE TUNNEL · DESTROY {count} MIND
 2	followMinds	FOLLOW THE TUNNEL · DESTROY {count} MINDS
 2	punchDoor	PUNCH THE MARKED ENTRANCE
@@ -76,7 +76,7 @@
 4	upgradeForDelivery	Open Build at an Earth factory to add a shipyard and release your equipment. Later worlds build both together.
 2	poweredPunch	Your fists are powered now. Land a punch on a hostile and the suit converts the impact into health and energy.
 0	escortLocked	The first two burrows are yours to clear. By the third, a factory can send you a ground escort.
-4	escortCall	On foot, open the expedition summary or your wrist display and select Call robodog. One dog equips a jetpack and follows you. It guards the entrance while you are underground.
+4	escortCall	One jetpack dog joins you on foot and guards the entrance while you are underground. Dismiss it or call it back from the expedition summary or your wrist display.
 2	waitForBlast	CLEAR OF BLAST · WAIT FOR DETONATION
 5	landOutside	LAND OUTSIDE THE TEAL FIELD · ENTER ON FOOT
 5	holdForShip	SHIP INBOUND · HOLD POSITION

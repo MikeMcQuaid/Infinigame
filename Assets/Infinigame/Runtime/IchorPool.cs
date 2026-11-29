@@ -9,9 +9,17 @@ namespace Infinigame
         public BodyDescriptor body;
         public float radius;
         Mesh mesh;
+        CelestialBody owner;
 
         void Start()
         {
+            owner = GetComponentInParent<CelestialBody>();
+            owner.GroundChanged += GroundChanged;
+            if (body.kind == BodyKind.Rock)
+            {
+                float3 up = math.normalizesafe((float3)transform.localPosition);
+                transform.localPosition = up * (body.GroundRadius(up) + 0.045f);
+            }
             const int rings = 4, sides = 32;
             var vertices = new Vector3[1 + rings * sides];
             var uv = new Vector2[vertices.Length];
@@ -50,6 +58,15 @@ namespace Infinigame
             GetComponent<Renderer>().SetPropertyBlock(liquid);
         }
 
-        void OnDestroy() { if (mesh != null) Destroy(mesh); }
+        void GroundChanged(Blast blast)
+        {
+            float distance = math.distance(math.normalizesafe((float3)transform.localPosition), blast.crater.xyz) * body.radius;
+            if (distance <= TerrainNoise.Reach(blast) + radius) Destroy(gameObject);
+        }
+        void OnDestroy()
+        {
+            if (owner != null) owner.GroundChanged -= GroundChanged;
+            if (mesh != null) Destroy(mesh);
+        }
     }
 }
