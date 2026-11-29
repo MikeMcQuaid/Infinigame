@@ -21,6 +21,15 @@ abort 'Only a push to main may publish builds' unless workflow.dig('env', 'PUBLI
   "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}"
 steps = mac.fetch('steps')
 abort 'Prepare the shared Unity editor only once' unless steps.count { |s| s['uses'] == './.github/actions/prepare-unity' } == 1
+prepare = YAML.safe_load(File.read('.github/actions/prepare-unity/action.yml')).dig('runs', 'steps')
+install = prepare.find { |s| s.dig('env', 'EDITOR_REVISION') }.fetch('run')
+abort 'Cold Apple runners need the standalone Unity CLI to install both pinned modules' unless
+  install.include?('unity install "$EDITOR_VERSION" --changeset "$EDITOR_REVISION"') &&
+  install.include?('--module mac-il2cpp ios') && install.include?('--accept-eula')
+cloud = jobs.fetch('windows').fetch('steps').find { |s| s['uses'].to_s.start_with?('game-ci/unity-test-runner@') }
+abort 'Run both cloud suites with the supported GameCI coverage setting' unless
+  cloud.dig('with', 'testMode') == 'all' && cloud.dig('with', 'customParameters') == '-testFilter CloudS' &&
+  !cloud.fetch('with').key?('coverageEnabled') && cloud.dig('env', 'GAME_CI_COVERAGE_ENABLED') == 'false'
 by_id = steps.select { |s| s['id'] }.to_h { |s| [s['id'], s] }
 targets = %w[mac ios]
 targets.each do |target|
@@ -63,11 +72,14 @@ abort 'Distribute uploaded builds on Linux on main pushes' unless dist['runs-on'
   dist.fetch('steps').select { |step| step.key?('run') }.map { |step| step['run'] } == ['ruby .github/testflight.rb public'] * 2
 puts 'TestFlight workflow checks passed'
 WORKFLOW
+script/check-cloud-schema
 mkdir -p tmp
 scratch="$(mktemp -d "$PWD/tmp/test-testflight.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$scratch/bin" "$scratch/script" "$scratch/.github" "$scratch/Build/iOS/Unity-iPhone.xcodeproj"
 cp script/testflight script/package "$scratch/script/"
+mkdir "$scratch/script/lib"
+cp script/lib/verify-cloud-app "$scratch/script/lib/"
 cp .github/testflight.rb .github/macOS.entitlements .github/package-desktop "$scratch/.github/"
 cp TESTFLIGHT.md "$scratch/TESTFLIGHT.md"
 touch "$scratch/Build/iOS/Unity-iPhone.xcodeproj/project.pbxproj"
@@ -123,7 +135,7 @@ case "$1" in
     mv "${TESTFLIGHT_TEST_DIRECTORY}/remaining" "${TESTFLIGHT_TEST_DIRECTORY}/keychains"
     ;;
   cms)
-    echo /concurrent.keychain-db > "$TESTFLIGHT_TEST_DIRECTORY/keychains"
+    if [[ "$4" == */profile ]]; then echo /concurrent.keychain-db > "$TESTFLIGHT_TEST_DIRECTORY/keychains"; fi
     cat "$4"
     ;;
   import) [[ "$TESTFLIGHT_TEST_FAILURE" != import ]] ;;
@@ -163,7 +175,7 @@ if [[ "$1" == -exportArchive ]]; then
   [[ "$8" == -authenticationKeyPath ]]
   openssl pkey -in "$9" -noout
   case "$TESTFLIGHT_TEST_FAILURE" in
-    dry-run|verify|validation|upload-archive) internal=false ;;
+    dry-run|verify|development-export|validation|upload-archive) internal=false ;;
     external) internal=false ;;
     *) internal=true ;;
   esac
@@ -176,7 +188,11 @@ if [[ "$1" == -exportArchive ]]; then
   fi
   if [[ "$destination" == export ]]; then
     mkdir -p "$7"
-    if [[ "${TESTFLIGHT_PLATFORM:-iOS}" == macOS ]]; then touch "$7/Game.pkg"; else touch "$7/Game.ipa"; fi
+    if [[ "${TESTFLIGHT_PLATFORM:-iOS}" == macOS ]]; then
+      pkgbuild --root "$TESTFLIGHT_TEST_DIRECTORY/MacPayload" --identifier test.game --version 1 "$7/Game.pkg" >/dev/null
+    else
+      /usr/bin/ditto -c -k --keepParent "$TESTFLIGHT_TEST_DIRECTORY/Payload" "$7/Game.ipa"
+    fi
   fi
   echo "$destination" >> "$TESTFLIGHT_TEST_DIRECTORY/calls"
   /usr/libexec/PlistBuddy -c 'Print :provisioningProfiles:com.mikemcquaid.Infinigame' "$5" > "$TESTFLIGHT_TEST_DIRECTORY/exported-profile"
@@ -247,6 +263,14 @@ cat > "$scratch/bin/codesign" <<'CODESIGN'
 #!/bin/bash
 set -eu
 target=${!#}
+if [[ "$1" == --display ]]; then
+  if [[ "$TESTFLIGHT_TEST_FAILURE" == development-export ]]; then
+    /usr/bin/codesign "$@" | sed 's/<string>Production<\/string>/<string>Development<\/string>/'
+  else
+    /usr/bin/codesign "$@"
+  fi
+  exit
+fi
 if [[ "$1" == --verify ]]; then
   [[ "$1 $2 $3" == '--verify --deep --strict' && "$(cat "$target/Contents/signature")" == developer-id && "$TESTFLIGHT_TEST_FAILURE" != signature ]]
   exit
@@ -260,9 +284,16 @@ case "$target" in
     [[ "$(cat "$target/inner.dylib")" == developer-id ]]
     echo developer-id > "$target/signature" ;;
   *.app)
-    [[ ! -e "$target/Contents/embedded.provisionprofile" && " $* " == *" --entitlements $PWD/.github/macOS.entitlements "* ]] || exit 1
+    cmp "$target/Contents/embedded.provisionprofile" "$TESTFLIGHT_TEST_DIRECTORY/developer-profile.plist" || exit 1
+    entitlements=${@:$(( $# - 1 )):1}
+    [[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.icloud-container-identifiers:0' "$entitlements")" == iCloud.com.mikemcquaid.Infinigame &&
+       "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.icloud-container-environment' "$entitlements")" == Production &&
+       "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.application-identifier' "$entitlements")" == OLDPREFIX1.com.mikemcquaid.Infinigame ]] || exit 1
     [[ "$(cat "$target/Contents/Frameworks/UnityPlayer.dylib")" == developer-id &&
        "$(cat "$target/Contents/PlugIns/Burst Plugin.bundle/signature")" == developer-id ]] || exit 1
+    cp "$target/Contents/MacOS/Infinigame" "$TESTFLIGHT_TEST_DIRECTORY/mock-signed-main"
+    /usr/bin/codesign -f -s - --entitlements "$entitlements" "$TESTFLIGHT_TEST_DIRECTORY/mock-signed-main"
+    cp "$TESTFLIGHT_TEST_DIRECTORY/mock-signed-main" "$target/Contents/MacOS/Infinigame"
     echo developer-id > "$target/Contents/signature" ;;
   *) exit 1 ;;
 esac
@@ -272,6 +303,14 @@ cat > "$scratch/bin/spctl" <<'SPCTL'
 [[ "$1 $2 $3" == '--assess --type execute' && -f "$4/Contents/ticket" && "$TESTFLIGHT_TEST_FAILURE" != gatekeeper ]]
 SPCTL
 chmod +x "$scratch/bin/"*
+if script/check-cloud-schema ABCDEFGHIJ > "$scratch/run.log" 2>&1; then exit 1; fi
+grep -Fxq 'Usage: script/check-cloud-schema' "$scratch/run.log"
+cp script/check-cloud-schema "$scratch/script/"
+sed 's/"payload" ASSET/"payload" STRING/' .github/Infinigame.ckdb > "$scratch/.github/Infinigame.ckdb"
+if "$scratch/script/check-cloud-schema" > "$scratch/run.log" 2>&1; then
+  echo 'Accepted an incompatible save schema' >&2; exit 1
+fi
+grep -Fq 'ExpeditionSlot.payload of type ASSET' "$scratch/run.log"
 export APP_STORE_KEY_ID=KEY1234567 APP_STORE_ISSUER_ID=issuer
 APP_STORE_KEY=$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -pkeyopt ec_param_enc:named_curve | base64)
 export APP_STORE_KEY
@@ -282,11 +321,36 @@ plutil -create xml1 "$scratch/profile.plist"
 /usr/libexec/PlistBuddy -c "Add :UUID string $uuid" \
   -c 'Add :TeamIdentifier array' -c 'Add :TeamIdentifier:0 string ABCDEFGHIJ' \
   -c 'Add :Entitlements dict' \
+  -c 'Add :Entitlements:com.apple.developer.icloud-container-identifiers array' \
+  -c 'Add :Entitlements:com.apple.developer.icloud-container-identifiers:0 string iCloud.com.mikemcquaid.Infinigame' \
+  -c 'Add :Entitlements:com.apple.developer.icloud-services array' \
+  -c 'Add :Entitlements:com.apple.developer.icloud-services:0 string CloudKit' \
   -c 'Add :Entitlements:application-identifier string OLDPREFIX1.com.mikemcquaid.Infinigame' "$scratch/profile.plist"
 cp "$scratch/profile.plist" "$scratch/invalid.plist"
-for failure in profile-case profile-prefix list create import archive export none external dry-run verify validation upload-archive; do
+cp "$scratch/profile.plist" "$scratch/no-cloud.plist"
+/usr/libexec/PlistBuddy -c 'Delete :Entitlements:com.apple.developer.icloud-services' "$scratch/no-cloud.plist"
+ios="$scratch/Payload/Infinigame.app"
+mac="$scratch/MacPayload/Infinigame.app/Contents"
+mkdir -p "$ios" "$mac/MacOS"
+printf 'int main(void) { return 0; }\n' | /usr/bin/xcrun clang -x c - -o "$ios/Infinigame"
+cp "$ios/Infinigame" "$mac/MacOS/Infinigame"
+plutil -create xml1 "$ios/Info.plist"
+/usr/libexec/PlistBuddy -c 'Add :CFBundleIdentifier string com.mikemcquaid.Infinigame' -c 'Add :CFBundleExecutable string Infinigame' "$ios/Info.plist"
+cp "$ios/Info.plist" "$mac/Info.plist"
+cp "$scratch/profile.plist" "$ios/embedded.mobileprovision"
+for executable in "$ios/Infinigame" "$mac/MacOS/Infinigame"; do
+  identifier=application-identifier
+  [[ "$executable" != "$mac/"* ]] || identifier=com.apple.application-identifier
+  cp .github/iOS.entitlements "$scratch/signed.plist"
+  /usr/libexec/PlistBuddy -c "Add :$identifier string OLDPREFIX1.com.mikemcquaid.Infinigame" \
+    -c 'Add :com.apple.developer.team-identifier string ABCDEFGHIJ' \
+    -c 'Add :com.apple.developer.icloud-container-environment string Production' "$scratch/signed.plist"
+  /usr/bin/codesign -f -s - --entitlements "$scratch/signed.plist" "$executable"
+done
+for failure in no-cloud profile-case profile-prefix list create import archive export none external dry-run verify development-export validation upload-archive; do
   export TESTFLIGHT_TEST_FAILURE="$failure"
   APP_STORE_IOS_PROFILE="$(base64 -i "$scratch/profile.plist")"
+  if [[ "$failure" == no-cloud ]]; then APP_STORE_IOS_PROFILE="$(base64 -i "$scratch/no-cloud.plist")"; fi
   if [[ "$failure" == profile-* ]]; then
     invalid=OLDPREFIX1.com.mikemcquaid.infinigame
     [[ "$failure" != profile-prefix ]] || invalid=OLDPREFIX1.other.com.mikemcquaid.Infinigame
@@ -297,7 +361,7 @@ for failure in profile-case profile-prefix list create import archive export non
   flag=--internal
   [[ "$failure" != external* ]] || flag=--external
   case "$failure" in
-    verify|validation) flag=--verify ;;
+    verify|development-export|validation) flag=--verify ;;
     dry-run|upload-archive) flag="--$failure" ;;
   esac
   if "$scratch/script/testflight" "$flag" > "$scratch/run.log" 2>&1; then
@@ -307,7 +371,8 @@ for failure in profile-case profile-prefix list create import archive export non
   fi
   [[ ! -e "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$uuid.mobileprovision" ]]
   [[ -z "$(ls -A "$scratch/tmp")" ]]
-  if [[ "$failure" == profile-* ]]; then
+  if [[ "$failure" == no-cloud ]]; then grep -q 'Renew the Infinigame provisioning profile' "$scratch/run.log"; fi
+  if [[ "$failure" == profile-* || "$failure" == no-cloud ]]; then
     [[ "$(cat "$scratch/security.log")" == cms ]] || {
       echo 'Profile validation changed the signing keychain' >&2; exit 1
     }
@@ -325,10 +390,11 @@ for failure in profile-case profile-prefix list create import archive export non
     fi
   fi
   case "$failure" in
-    profile-*|list|create|import) [[ ! -e "$scratch/calls" ]] ;;
+    profile-*|no-cloud|list|create|import) [[ ! -e "$scratch/calls" ]] ;;
     archive) [[ "$(cat "$scratch/calls")" == archive ]] ;;
     dry-run) [[ "$(cat "$scratch/calls")" == $'archive\nexport' ]] ;;
     verify|validation) [[ "$(cat "$scratch/calls")" == $'archive\nexport\nvalidate' ]] ;;
+    development-export) grep -q 'Production' "$scratch/run.log"; [[ "$(cat "$scratch/calls")" == $'archive\nexport' ]] ;;
     upload-archive) [[ "$(cat "$scratch/calls")" == upload ]] ;;
     none|external|export) [[ "$(cat "$scratch/calls")" == $'archive\nupload' ]] ;;
   esac
@@ -347,6 +413,7 @@ touch "$scratch/Build/MacStore/MacStore.xcodeproj/project.pbxproj"
 cp "$scratch/Build/iOS/Info.plist" "$scratch/Build/MacStore/Infinigame/"
 /usr/libexec/PlistBuddy -c 'Delete :Entitlements:application-identifier' \
   -c 'Add :Entitlements:com.apple.application-identifier string OLDPREFIX1.com.mikemcquaid.Infinigame' "$scratch/profile.plist"
+cp "$scratch/profile.plist" "$mac/embedded.provisionprofile"
 touch "$scratch/Build/MacStore/Infinigame/private-resource"
 chmod 600 "$scratch/Build/MacStore/Infinigame/private-resource"
 for mode in external dry-run verify upload-archive; do
@@ -375,12 +442,18 @@ test ! -e "$scratch/calls"
 test ! -e "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$uuid.provisionprofile"
 archived="$scratch/Build/TestFlight/macOS.xcarchive/Products/Applications/Infinigame.app/Contents"
 mkdir -p "$archived/Frameworks" "$archived/PlugIns/Burst Plugin.bundle" "$archived/Resources" "$scratch/Assets/Infinigame"
-plutil -create xml1 "$archived/Info.plist"
+cp "$mac/Info.plist" "$archived/Info.plist"
+mkdir -p "$archived/MacOS"
+cp "$mac/MacOS/Infinigame" "$archived/MacOS/"
 cp Assets/Infinigame/Icon.png "$scratch/Assets/Infinigame/"
 cp script/lib/mac-icon "$scratch/script/"
 (cd "$scratch" && script/mac-icon "$archived")
 touch "$archived/embedded.provisionprofile" "$archived/Frameworks/UnityPlayer.dylib" "$archived/PlugIns/Burst Plugin.bundle/inner.dylib"
 echo app-store > "$archived/signature"
+cp "$scratch/profile.plist" "$scratch/developer-profile.plist"
+/usr/libexec/PlistBuddy -c 'Delete :Entitlements:com.apple.developer.icloud-services' \
+  -c 'Add :Entitlements:com.apple.developer.icloud-services string CloudKit' "$scratch/developer-profile.plist"
+export DEVELOPER_ID_PROFILE="$(base64 -i "$scratch/developer-profile.plist")"
 for failure in missing-developer-id nested signature rejected gatekeeper none; do
   rm -f "$scratch/notary-calls"
   if TESTFLIGHT_TEST_FAILURE="$failure" TESTFLIGHT_PLATFORM=macOS DEVELOPER_ID_APPLICATION_CERTIFICATE=dGVzdA== \
@@ -419,7 +492,8 @@ unzip -Z1 "$scratch/Build/Infinigame-macOS.zip" | grep -Fx 'Infinigame/Infinigam
   TESTFLIGHT_TEST_FAILURE=none bash .github/package-desktop macOS > run.log 2>&1 || { cat run.log; exit 1; }
   unzip -p Build/Infinigame-macOS.zip Infinigame/Infinigame.app/Contents/signature | grep -qx developer-id
   unzip -Z1 Build/Infinigame-macOS.zip > pr-contents
-  if grep -Eq '/(ticket|embedded\.provisionprofile)$' pr-contents; then exit 1; fi
+  if grep -Eq '/ticket$' pr-contents; then exit 1; fi
+  grep -Fqx 'Infinigame/Infinigame.app/Contents/embedded.provisionprofile' pr-contents
   [[ ! -e notary-calls && ! -s "$GITHUB_OUTPUT" ]]
 )
 echo 'TestFlight signing cleanup tests passed'

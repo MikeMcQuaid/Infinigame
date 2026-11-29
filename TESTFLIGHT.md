@@ -12,7 +12,7 @@ The beta runs on iPhone, iPad and Apple silicon Macs. Please help test controls,
 
 ## What to Test
 
-Please test the opening suit-recovery sequence, movement and aiming with touch on iPhone and iPad or keyboard and mouse on Mac, the first alien burrow, scanner and companion dialogue, saving and resuming, and sustained performance on your device. Try the game without an AI account first. If you test optional AI or voice input, report connection and permission problems without sharing credentials. Include your device model, OS version and reproduction steps.
+Please test the opening suit-recovery sequence, movement and aiming with touch on iPhone and iPad or keyboard and mouse on Mac, the first alien burrow, scanner and companion dialogue, saving and resuming, and sustained performance on your device. On two devices signed in to the same Apple Account, resume the same expedition slot and check that a slot deletion syncs. Try the game without an AI account first. If you test optional AI or voice input, report connection and permission problems without sharing credentials. Include your device model, OS version and reproduction steps.
 
 ## Beta App Review Notes
 

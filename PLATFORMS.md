@@ -5,7 +5,7 @@ Use Unity **6000.6.9f1**. Close the editor before building. This Mac has the iOS
 ## iPhone and iPad
 
 1. Connect the unlocked device by USB. Accept **Trust this computer** on the device. Enable **Settings > Privacy & Security > Developer Mode**, restart if asked and confirm it after restarting.
-2. Open Xcode > Settings > Accounts and add your Apple Account. A personal team works for development on your own devices, subject to Apple's provisioning limits.
+2. Open Xcode > Settings > Accounts and add your Apple Account. For iCloud saves, select the Apple Developer Program team that owns the game's container.
 3. In a terminal at this repository, run `./script/build-ios`. It exports Unity, then runs **xcodebuild** to compile and link the actual device app. Logs are `Logs/build-ios.log` and `Logs/build-ios-xcode.log`.
 4. The script reuses the signing team from your existing `Build/iOS/Unity-iPhone.xcodeproj`. For a clean checkout, supply `INFINIGAME_APPLE_TEAM=YOUR_TEAM_ID ./script/build-ios`, or use Xcode to choose your team first. Without a team it performs an unsigned compile, which cannot yet be installed. Use `./script/build-ios --unsigned` explicitly to check compilation on an account without Apple signing credentials.
 5. A successful local build opens `Infinigame.xcodeproj` in Xcode. Select the **Unity-iPhone** scheme and your connected iPhone or iPad as the destination. Under the Unity-iPhone target's **Signing & Capabilities**, select your team and leave **Automatically manage signing** enabled. The bundle identifier is `com.mikemcquaid.Infinigame`.
@@ -15,6 +15,12 @@ Use Unity **6000.6.9f1**. Close the editor before building. This Mac has the iOS
 Automatically manage signing is correct. Accepting Xcode's recommended settings is normally fine. Unity can overwrite changes made only in its exported Xcode project, so persistent export fixes belong in the repository. The exporter now links **SafariServices.framework**, which supplies the previously missing `SFSafariViewController`, as well as the frameworks needed for voice input.
 
 See [Apple's build and run guide](https://developer.apple.com/documentation/xcode/building-and-running-an-app) and [Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device). TestFlight or App Store distribution is separate from these local installation steps.
+
+## Shared saves on Apple devices
+
+Sign in to the same Apple Account on iPhone, iPad and Mac. Each of the three expedition slots syncs independently. Return to the title menu before switching devices. If both devices have played the same slot offline, select **Choose save copy** on the title screen and use the mission, system and elapsed time to choose which expedition to keep. Deleting a slot also deletes its iCloud copy when connected. You can keep playing offline.
+
+TestFlight and the Developer ID Mac download use the production container. To play a development build with iCloud on a Mac signed in to Xcode, run `INFINIGAME_APPLE_TEAM=YOUR_TEAM_ID script/play`. This uses the development CloudKit environment, as does an Xcode development build on iPhone or iPad. The Unity editor and ad hoc builds save locally. [Apple signing and schema setup](CI.md#enable-shared-icloud-saves)
 
 ## Windows and SteamVR
 

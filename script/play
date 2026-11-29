@@ -11,11 +11,17 @@ cd "$(dirname "$0")/.."
 source script/lib/burst
 app=Build/Infinigame.app
 stamp=Build/.macos-build-complete
-if [ ! -d $app ] || [ ! -f "$stamp" ] || [ -n "$(find Assets Packages ProjectSettings ThirdParty/Festival script/build script/lib/build-target script/lib/burst script/lib/mac-icon script/build-speech STORY.md MISSIONS.md FACTIONS.md COLONIES.md -newer "$stamp" -print -quit)" ] ||
+if [[ -n "${INFINIGAME_APPLE_TEAM:-}" ]]; then
+  app=Build/MacCloudDerived/Build/Products/Release/Infinigame.app
+  stamp=Build/.macos-cloud-build-complete
+fi
+if [ ! -d $app ] || [ ! -f "$stamp" ] || [ -n "$(find Assets Packages ProjectSettings ThirdParty/Festival script/build script/lib/build-target script/lib/burst script/lib/mac-icon .github/macOS.entitlements script/build-speech STORY.md MISSIONS.md FACTIONS.md COLONIES.md -newer "$stamp" -print -quit)" ] ||
+  { [[ -n "${INFINIGAME_APPLE_TEAM:-}" ]] && [[ "$(cat "$stamp")" != "$INFINIGAME_APPLE_TEAM" ]]; } ||
   ! cmp -s Build/mac-player-icon.icns "$app/Contents/Resources/PlayerIcon.icns" ||
   [[ "$(plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist" 2>/dev/null)" != PlayerIcon.icns ]] ||
   { burst_required && [ -z "$(burst_library StandaloneOSX || true)" ]; }; then
   script/build
 fi
 mkdir -p Logs
+if [[ -n "${INFINIGAME_APPLE_TEAM:-}" ]]; then exec open "$app"; fi
 open $app --args -logFile "$PWD/Logs/Player.log" -frameLog "$PWD/Logs/frames.log"

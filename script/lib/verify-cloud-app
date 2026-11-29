@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Check the CloudKit identity of the game that players will install."""
+import plistlib
+import subprocess
+import sys
+from pathlib import Path
+
+product, uuid, scratch = sys.argv[1:]
+root = Path(scratch) / "unpacked"
+bundle = "com.mikemcquaid.Infinigame"
+if product.endswith(".ipa"):
+    subprocess.run(["ditto", "-x", "-k", product, root], check=True)
+    profiles = root.glob("Payload/*.app/embedded.mobileprovision")
+elif product.endswith(".pkg"):
+    subprocess.run(["pkgutil", "--expand-full", product, root], check=True)
+    profiles = root.rglob("Contents/embedded.provisionprofile")
+else:
+    profiles = [Path(product) / "Contents/embedded.provisionprofile"]
+
+for profile in profiles:
+    contents = profile.parent
+    info = plistlib.loads((contents / "Info.plist").read_bytes())
+    if info["CFBundleIdentifier"] == bundle:
+        break
+else:
+    sys.exit(f"{product}: missing embedded provisioning profile for {bundle}")
+
+mac = contents.name == "Contents"
+binary = (contents / "MacOS" if mac else contents) / info["CFBundleExecutable"]
+signed = plistlib.loads(subprocess.check_output(["codesign", "--display", "--entitlements", "-", "--xml", binary]))
+embedded = plistlib.loads(subprocess.check_output(["security", "cms", "-D", "-i", profile]))
+if embedded["UUID"] != uuid:
+    sys.exit(f"{product}: the embedded provisioning profile differs from the selected profile")
+app_id = "com.apple.application-identifier" if mac else "application-identifier"
+expected = {
+    app_id: embedded["Entitlements"][app_id],
+    "com.apple.developer.team-identifier": embedded["TeamIdentifier"][0],
+    "com.apple.developer.icloud-container-identifiers": ["iCloud." + bundle],
+    "com.apple.developer.icloud-services": ["CloudKit"],
+    "com.apple.developer.icloud-container-environment": "Production",
+}
+for name, value in expected.items():
+    if signed.get(name) != value:
+        sys.exit(f"{product}: signed {name} should be {value}, found {signed.get(name)}")
+print(f"{product}: verified the signed Production CloudKit container and embedded profile")
