@@ -48,7 +48,9 @@ namespace Infinigame
             return samples.ToArray();
         }
 
-        readonly Queue<(string words, Action start, bool caption)> lines = new Queue<(string, Action, bool)>();
+        readonly Queue<(string words, Action start, float reading)> lines = new Queue<(string, Action, float)>();
+        string preparedWords;
+        Task<float[]> prepared;
         AudioSource source;
         bool paused;
         volatile int asked;
@@ -66,7 +68,6 @@ namespace Infinigame
         void Update()
         {
             var game = GetComponent<Game>();
-            source.mute = Muted;
             bool hold = game.Paused || game.Dead || game.ShowControls || game.Player.SystemView;
             source.mute = Muted;
             if (hold != paused)
@@ -86,60 +87,75 @@ namespace Infinigame
         }
         public void Silence()
         {
-            asked++; pending = 0; reading = 0; lines.Clear();
+            asked++; pending = 0; reading = 0; lines.Clear(); prepared = null; preparedWords = null;
             source.Stop(); Destroy(source.clip); source.clip = null;
         }
         void OnDestroy() => asked++;
 
-        public void Say(string words, bool interrupt = false, Action start = null, bool caption = false)
+        public void Say(string words, bool interrupt = false, Action start = null, bool caption = false, bool brief = false)
         {
             if (string.IsNullOrWhiteSpace(words)) return;
+            float duration = caption ? (brief ? 0.2f : 2f) + words.Length / 18f : 0;
             if (interrupt)
             {
                 asked++; pending = 0;
                 source.Stop(); Destroy(source.clip); source.clip = null;
                 start?.Invoke();
-                reading = caption ? 2 + words.Length / 18f : 0;
+                reading = duration;
                 if (!Muted) RenderLine(words, ++asked);
                 return;
             }
             bool idle = !Speaking;
-            lines.Enqueue((words, start, caption));
+            lines.Enqueue((words, start, duration));
             if (idle) PlayNext();
         }
         void PlayNext()
         {
-            var (words, start, caption) = lines.Dequeue();
+            var (words, start, duration) = lines.Dequeue();
             start?.Invoke();
-            reading = caption ? 2 + words.Length / 18f : 0;
+            reading = duration;
             if (!Muted) RenderLine(words, ++asked);
         }
 
-        async void RenderLine(string words, int mine)
+        // Prepare the surface greeting while the player is still digging.
+        public void Prepare(string words)
+        {
+            if (Muted || words == preparedWords) return;
+            preparedWords = words;
+            prepared = Synthesise(words, null);
+        }
+
+        async Task<float[]> Synthesise(string words, int? mine)
         {
             var render = Render;
             // Scene tests supply a stand-in; batch builds never invoke the real voice engine.
-            if (Application.isBatchMode && render == Festival) return;
-            pending = mine;
+            if (Application.isBatchMode && render == Festival) return null;
 #if UNITY_EDITOR
             string directory = Path.GetFullPath("Build/Speech/Voice");
 #else
             string directory = Path.Combine(Application.streamingAssetsPath, "Festival");
 #endif
-            float[] sound = null;
             try
             {
-                sound = await Task.Run(() =>
+                return await Task.Run(() =>
                 {
                     float[] samples;
-                    lock (synthesis) samples = mine == asked ? render(words, directory) : null;
+                    lock (synthesis) samples = (!mine.HasValue || mine == asked) ? render(words, directory) : null;
                     if (samples != null)
                         for (int i = 0; i < samples.Length; i++)
                             samples[i] *= 0.65f + 0.35f * (float)Math.Sin(i * (2 * Math.PI * 65 / Rate));
                     return samples;
                 });
             }
-            catch (Exception error) { Debug.LogWarning("Speech unavailable: " + error.Message); }
+            catch (Exception error) { Debug.LogWarning("Speech unavailable: " + error.Message); return null; }
+        }
+
+        async void RenderLine(string words, int mine)
+        {
+            pending = mine;
+            var task = words == preparedWords ? prepared : null;
+            prepared = null; preparedWords = null;
+            float[] sound = await (task ?? Synthesise(words, mine));
             if (pending == mine) pending = 0;
             if (this == null || mine != asked || sound == null || sound.Length == 0 || Muted) return;
             source.clip = AudioClip.Create("Speech", sound.Length, 1, Rate, false);

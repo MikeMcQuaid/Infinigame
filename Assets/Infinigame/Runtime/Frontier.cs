@@ -226,6 +226,9 @@ namespace Infinigame
             var body = game.System.ReferenceBody;
             if (body.kind != BodyKind.Rock) { game.Notify("A ROCKY WORLD IS REQUIRED"); return; }
             if (!CanBuild(choice) || !War.Build(front, choice == 1)) { game.Notify(FactoryHint(choice).Split('\n')[0]); return; }
+            if (choice == 0) game.Feats?.Record(Feat.FirstShift);
+            if (front.world == SolarSystemDescriptor.Home && game.Presence.fronts.Count(f => f.world == front.world && f.factory) == 3)
+                game.Feats?.Record(Feat.HomeNetwork);
             if (!game.Colonies.Any(colony => colony.world == front.world && colony.region == front.region))
             {
                 float3 ahead = math.normalizesafe(game.Player.Position + game.Player.walker.forward * 12);
@@ -303,6 +306,7 @@ namespace Infinigame
                 && math.distance(game.Player.Position, game.System.ToReference(game.Fall.moon)) >= game.System.Descriptor.bodies[game.Fall.moon].radius + LaunchAltitude)
             {
                 Launch();
+                game.Feats?.Record(Feat.EngineTest);
                 game.Write();
             }
             if (Collapsing)
@@ -320,6 +324,7 @@ namespace Infinigame
                 if (collapse >= Moonfall.Consumption + Moonfall.Infall + Moonfall.WhiteHole && next.IsCompletedSuccessfully)
                 {
                     game.PreparedSystem = next.Result; next = null;
+                    game.Feats?.Record(Feat.DifferentSky);
                     game.NextSystem(); collapse = 0; arrival = 1;
                     var body = game.System.ReferenceBody;
                     float3 up = math.normalizesafe(game.Player.Position);
@@ -703,7 +708,7 @@ namespace Infinigame
                             game.Sounds.Encounter(EncounterCue.Emitter, unit.position + up * 1.4f);
                         }
                         var gun = Combat.Arms[1]; gun.damage = 0.15f * (unit.ship ? 22 : unit.front.mindDead ? 64 : 28);
-                        unit.beamEnd = game.Battle.FriendlyFire(unit.position + up * 1.4f, aim, gun);
+                        unit.beamEnd = game.Battle.FriendlyFire(unit.position + up * 1.4f, aim, gun, following && unit.ship);
                     }
                     unit.beam.SetPosition(0, unit.position + up * 1.4f - game.System.Anchor); unit.beam.SetPosition(1, unit.beamEnd - game.System.Anchor);
                 }

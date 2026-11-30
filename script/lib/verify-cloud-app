@@ -39,6 +39,13 @@ expected = {
     "com.apple.developer.icloud-services": ["CloudKit"],
     "com.apple.developer.icloud-container-environment": "Production",
 }
+game_center = "com.apple.developer.game-center"
+if product.endswith((".ipa", ".pkg")):
+    expected[game_center] = True
+    if embedded["Entitlements"].get(game_center) is not True:
+        sys.exit(f"{product}: renew the App Store profile with Game Center enabled")
+elif signed.get(game_center):
+    sys.exit(f"{product}: Developer ID downloads must omit the Game Center entitlement")
 for name, value in expected.items():
     if signed.get(name) != value:
         sys.exit(f"{product}: signed {name} should be {value}, found {signed.get(name)}")

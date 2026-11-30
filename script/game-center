@@ -1,0 +1,162 @@
+#!/usr/bin/env ruby
+# Prepare the store catalogue, compare it with Apple or register missing achievements.
+require_relative '../.github/testflight'
+require 'csv'
+require 'open3'
+
+Dir.chdir(File.expand_path('..', __dir__))
+
+class GameCenter < TestFlight
+  def self.validate(rows)
+    %i[apple_id steam_id].each do |field|
+      ids = rows.map { |row| row.fetch(field) }
+      raise "Duplicate #{field} in the achievement catalogue" unless ids.uniq == ids
+    end
+    raise 'Achievement catalogue exceeds 100 entries or 1000 points' if rows.size > 100 || rows.sum { |r| r[:points] } > 1000
+    rows.each do |row|
+      key = row.fetch(:apple_id)
+      raise "Invalid achievement ID: #{key}" unless key.match?(/\A[A-Za-z0-9._-]{1,100}\z/)
+      raise "#{key}: invalid points or target" unless (0..100).cover?(row.fetch(:points)) && row.fetch(:target).positive?
+      raise "#{key}: missing English wording" if %i[title hint description].any? { |field| row.fetch(field).strip.empty? }
+      info, status = Open3.capture2('sips', *%w[format space pixelWidth pixelHeight dpiWidth dpiHeight].flat_map { |field| ['-g', field] }, row.fetch(:image))
+      meta = info.scan(/^  (\w+): (.+)$/).to_h
+      unless status.success? && meta.values_at('format', 'space', 'pixelWidth', 'pixelHeight') == %w[jpeg RGB 1024 1024] &&
+             %w[dpiWidth dpiHeight].all? { |field| meta[field].to_f >= 72 }
+        raise "#{key}: expected 1024 × 1024 RGB JPEG artwork at 72 dpi or higher"
+      end
+    end
+  end
+
+  def register(rows, apply:)
+    detail = request('GET', "/v1/apps/#{@app.fetch('id')}/gameCenterDetail").fetch('data')
+    if detail.nil?
+      unless apply
+        puts "Would enable Game Center for Infinigame and register #{rows.size} achievements with English (UK) text and artwork"
+        return
+      end
+      detail = request('POST', '/v1/gameCenterDetails', { data: {
+        type: 'gameCenterDetails', relationships: { app: { data: { type: 'apps', id: @app.fetch('id') } } }
+      } }).fetch('data')
+    end
+    game_versions = list("/v1/gameCenterDetails/#{detail.fetch('id')}/gameCenterAppVersions")
+    enabled = game_versions.count { |v| v.dig('attributes', 'enabled') }
+    puts "Game Center accessible for Infinigame: #{enabled} enabled app versions"
+    warn 'Enable Game Center on the app version in App Store Connect before testing with TestFlight.' if enabled.zero?
+    existing = list("/v1/gameCenterDetails/#{detail.fetch('id')}/gameCenterAchievementsV2")
+      .to_h { |a| [a.fetch('attributes').fetch('vendorIdentifier'), a] }
+    missing = rows.reject { |row| existing.key?(row[:apple_id]) }
+    if existing.size + missing.size > 100 || existing.values.sum { |a| a.fetch('attributes').fetch('points') } + missing.sum { |r| r[:points] } > 1000
+      raise 'Adding these achievements would exceed Apple’s 100 achievements or 1000 points'
+    end
+    rows.each do |row|
+      key = row.fetch(:apple_id)
+      attrs = { vendorIdentifier: key, referenceName: row[:title], points: row[:points],
+                showBeforeEarned: !row[:hidden], repeatable: false }
+      achievement = existing[key]
+      if achievement
+        raise "#{key}: existing achievement is archived" if achievement.dig('attributes', 'archived')
+        attrs.each do |field, value|
+          raise "#{key}: existing #{field} differs, review in App Store Connect" unless achievement.fetch('attributes')[field.to_s] == value
+        end
+      elsif !apply
+        puts "#{row[:title]}: would create achievement, English (UK) text and artwork"
+        next
+      else
+        version = { type: 'gameCenterAchievementVersions', id: '${version}' }
+        result = request('POST', '/v2/gameCenterAchievements', {
+          data: { type: 'gameCenterAchievements', attributes: attrs, relationships: {
+            gameCenterDetail: { data: detail.slice('type', 'id') }, versions: { data: [version] }
+          } }, included: [version]
+        })
+        achievement = result.fetch('data')
+      end
+      versions = list("/v2/gameCenterAchievements/#{achievement.fetch('id')}/versions")
+      version = versions.max_by { |v| Integer(v.fetch('attributes').fetch('version')) }
+      raise "#{key}: Apple returned no achievement version" unless version
+      path = "/v2/gameCenterAchievementVersions/#{version.fetch('id')}/localizations"
+      language = list(path, 'include' => 'image').find { |l| l.dig('attributes', 'locale') == 'en-GB' }
+      wording = { locale: 'en-GB', name: row[:title], beforeEarnedDescription: row[:hint], afterEarnedDescription: row[:description] }
+      if language && wording.any? { |field, value| language.fetch('attributes')[field.to_s] != value }
+        raise "#{key}: existing English (UK) wording differs, review in App Store Connect"
+      end
+      asset = nil
+      if language&.dig('relationships', 'image', 'data')
+        asset = request('GET', "/v2/gameCenterAchievementLocalizations/#{language.fetch('id')}/image").fetch('data')
+        if asset.dig('attributes', 'fileName') != File.basename(row[:image]) || asset.dig('attributes', 'fileSize') != File.size(row[:image])
+          raise "#{key}: existing artwork name or size differs, review in App Store Connect"
+        end
+        state = asset.dig('attributes', 'assetDeliveryState', 'state')
+        if %w[COMPLETE UPLOAD_COMPLETE].include?(state)
+          puts "#{row[:title]}: registered"
+          next
+        end
+        raise "#{key}: artwork is #{state.inspect}, review in App Store Connect" unless state == 'AWAITING_UPLOAD'
+      end
+      unless %w[PREPARE_FOR_SUBMISSION READY_FOR_REVIEW].include?(version.dig('attributes', 'state'))
+        raise "#{key}: this version is no longer editable"
+      end
+      unless apply
+        puts "#{row[:title]}: would #{language ? 'complete the artwork' : 'add English (UK) text and artwork'}"
+        next
+      end
+      language ||= request('POST', '/v2/gameCenterAchievementLocalizations', { data: {
+        type: 'gameCenterAchievementLocalizations', attributes: wording,
+        relationships: { version: { data: version.slice('type', 'id') } }
+      } }).fetch('data')
+      image = File.binread(row[:image])
+      asset ||= request('POST', '/v2/gameCenterAchievementImages', { data: {
+        type: 'gameCenterAchievementImages', attributes: { fileName: File.basename(row[:image]), fileSize: image.bytesize },
+        relationships: { localization: { data: language.slice('type', 'id') } }
+      } }).fetch('data')
+      asset.fetch('attributes').fetch('uploadOperations').each do |part|
+        uri = URI(part.fetch('url'))
+        raise 'Expected HTTPS artwork upload' unless uri.is_a?(URI::HTTPS)
+        headers = part.fetch('requestHeaders').to_h { |h| [h.fetch('name'), h.fetch('value')] }
+        req = Net::HTTPGenericRequest.new(part.fetch('method'), true, true, uri.request_uri, headers)
+        req.body = image.byteslice(part.fetch('offset'), part.fetch('length'))
+        response = Net::HTTP.start(uri.host, uri.port, use_ssl: true) { |http| http.request(req) }
+        raise "#{key}: artwork upload returned HTTP #{response.code}" unless response.is_a?(Net::HTTPSuccess)
+      end
+      request('PATCH', "/v2/gameCenterAchievementImages/#{asset.fetch('id')}", { data: {
+        type: 'gameCenterAchievementImages', id: asset.fetch('id'), attributes: { uploaded: true }
+      } })
+      puts "#{row[:title]}: draft and artwork prepared"
+    end
+  end
+end
+
+def GameCenter.catalogue
+  art = %w[buried mind-burrow colony factory-war orbital-recovery outpost scout citadel moon-engines singularity
+           index-wrist breacher mushroom wildlife workshop suit raiders cockpit level-up giant lava third-person]
+  catalogue = File.readlines('Assets/Infinigame/Core/Achievements.cs').map do |line|
+    JSON.parse("[#{Regexp.last_match(1)}]") if line =~ /^\s*\(("[^"]+", ".*", \d+, (?:true|false))\),$/
+  end.compact
+  abort 'Expected artwork for every achievement' unless art.length == catalogue.length && catalogue.length == 22
+  output = 'Build/Achievements'
+  FileUtils.mkdir_p(output)
+  rows = catalogue.zip(art).map do |(key, title, description, target, hidden), picture|
+    source = Dir["docs/#{picture}.{jpg,png}"].fetch(0)
+    image = "#{output}/#{key}.jpg"
+    sizes, status = Open3.capture2('sips', '-g', 'pixelWidth', '-g', 'pixelHeight', source)
+    abort "Cannot read #{source}" unless status.success?
+    side = sizes.scan(/pixel(?:Width|Height): (\d+)/).flatten.map(&:to_i).min.to_s
+    abort "Cannot crop #{source}" unless system('sips', '-c', side, side, '-s', 'format', 'jpeg', source, '--out', image, out: File::NULL)
+    abort "Cannot resize #{image}" unless system('sips', '-z', '1024', '1024', image, out: File::NULL)
+    { apple_id: "com.mikemcquaid.Infinigame.#{key}", steam_id: "ACH_#{key.upcase}", title: title, target: target,
+      hidden: hidden, points: 25, hint: hidden ? 'Revealed as you explore the story.' : description,
+      description: description, image: image }
+  end
+  GameCenter.validate(rows)
+  CSV.open("#{output}/catalogue.csv", 'w') do |csv|
+    csv << rows.first.keys
+    rows.each { |row| csv << row.values }
+  end
+  puts "Prepared #{rows.size} achievements in #{output}"
+  rows
+end
+
+if $PROGRAM_NAME == __FILE__
+  abort 'Usage: script/game-center [--check | --register]' unless [[], ['--check'], ['--register']].include?(ARGV)
+  rows = GameCenter.catalogue
+  GameCenter.new.register(rows, apply: ARGV == ['--register']) unless ARGV.empty?
+end

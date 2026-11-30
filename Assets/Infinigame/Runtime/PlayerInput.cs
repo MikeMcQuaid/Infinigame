@@ -15,6 +15,7 @@ namespace Infinigame
         public bool systemView, fire, automaticFire, interfaceActive; // systemView toggles, fire is held
         // For menus and for talking: step up or down a list, point and click, and what was typed this frame.
         public bool up, down, click, erase;
+        public int menuAcross;
         public Vector2 pointer, mapDrag;
         public float mapPinch;
         public string typed, replaceText;
@@ -29,7 +30,7 @@ namespace Infinigame
 
         static readonly System.Text.StringBuilder typed = new System.Text.StringBuilder();
         static Keyboard listening;
-        static Core.StickNavigation navigation;
+        static Core.StickNavigation navigation, horizontalNavigation;
         public static bool UsingPad { get; private set; }
         public static bool KeyboardUsed { get; private set; }
 
@@ -71,6 +72,7 @@ namespace Infinigame
                 c.confirm = c.talk = keys.enterKey.wasPressedThisFrame && !keys.altKey.isPressed;
                 c.up = keys.upArrowKey.wasPressedThisFrame || keys.wKey.wasPressedThisFrame;
                 c.down = keys.downArrowKey.wasPressedThisFrame || keys.sKey.wasPressedThisFrame;
+                c.menuAcross = (int)Axis(keys.rightArrowKey.wasPressedThisFrame || keys.dKey.wasPressedThisFrame, keys.leftArrowKey.wasPressedThisFrame || keys.aKey.wasPressedThisFrame);
                 c.erase = keys.backspaceKey.wasPressedThisFrame;
             }
             if (Mouse.current != null && Cursor.lockState != CursorLockMode.Locked)
@@ -125,6 +127,9 @@ namespace Infinigame
                 int step = navigation.Read(pad.leftStick.y.ReadValue(), pad.rightStick.y.ReadValue(), Time.unscaledTime);
                 c.up |= step > 0;
                 c.down |= step < 0;
+                int across = horizontalNavigation.Read(pad.leftStick.x.ReadValue(), pad.rightStick.x.ReadValue(), Time.unscaledTime);
+                if (across != 0) c.menuAcross = across;
+                if (pad.dpad.left.wasPressedThisFrame || pad.dpad.right.wasPressedThisFrame) c.menuAcross = pad.dpad.left.wasPressedThisFrame ? -1 : 1;
                 if (pad.leftStick.ReadValue().sqrMagnitude > 0.1f || pad.rightStick.ReadValue().sqrMagnitude > 0.1f || (pad.buttonSouth.wasPressedThisFrame || pad.buttonNorth.wasPressedThisFrame || pad.buttonWest.wasPressedThisFrame || pad.buttonEast.wasPressedThisFrame || pad.startButton.wasPressedThisFrame || pad.selectButton.wasPressedThisFrame || pad.dpad.ReadValue().sqrMagnitude > 0 || pad.rightTrigger.isPressed || pad.leftTrigger.isPressed)) { UsingPad = true; KeyboardUsed = false; }
             }
             if (keys?.anyKey.wasPressedThisFrame == true) { UsingPad = false; KeyboardUsed = true; }

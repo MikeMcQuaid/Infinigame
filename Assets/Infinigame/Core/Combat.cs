@@ -55,7 +55,8 @@ namespace Infinigame.Core
         public Alert alert;
         public float suspicion, recoil, attack, shield, burrowing, emergence, stride, pace, windup;
         public bool clever, provoked;
-        public bool patrol;
+        public bool patrol, hitByPilot, wingmateKill;
+        public Gear? finishingWeapon;
         public uint seed, random;
     }
 
@@ -67,6 +68,7 @@ namespace Infinigame.Core
         public float life, damage, homing, blast, ejectTime;
         // level: a landing charge, which leaves the ground flat where it bursts instead of holed
         public bool hostile, level, airOnly, robot, spit;
+        public Gear? weapon;
     }
 
     // Something the player fires.
@@ -94,6 +96,7 @@ namespace Infinigame.Core
         // ground: it struck the ground or the sea. level: it was a landing charge. Otherwise it
         // struck something's hull, a foe's when foe says which.
         public bool ground, level, shield, hostile, robot;
+        public Gear? weapon;
         public int foe;
     }
 
@@ -131,9 +134,9 @@ namespace Infinigame.Core
             Difficulty.Creative => 0.5f, Difficulty.Easy => 0.65f, Difficulty.Hard => 1.5f, Difficulty.Realistic => 4, _ => 1,
         });
 
-        public static void Hurt(ref Foe foe, float damage, Difficulty level = Difficulty.Normal)
+        public static void Hurt(ref Foe foe, float damage, Difficulty level = Difficulty.Normal, Gear? weapon = null, bool wingmate = false)
         {
-            if (damage <= 0 || foe.protectedCore) return;
+            if (damage <= 0 || foe.protectedCore || foe.health <= 0) return;
             if (!foe.friendly)
             {
                 foe.alert = Alert.Alarmed; foe.suspicion = 2; foe.scattered = false;
@@ -146,6 +149,8 @@ namespace Infinigame.Core
             };
             float absorbed = math.min(foe.shield, damage);
             foe.shield -= absorbed; foe.health -= damage - absorbed;
+            if (weapon is Gear.Ship or Gear.Missiles or Gear.Lance or Gear.ShipRail or Gear.Nukes) foe.hitByPilot = true;
+            if (foe.health <= 0) { foe.finishingWeapon = weapon; foe.wingmateKill = wingmate; }
         }
 
         public static string Name(Foe foe) => foe.stationary ? "Spine turret" : foe.kind == FoeKind.Raider ? "Harrower"
@@ -174,7 +179,7 @@ namespace Infinigame.Core
                     if (math.length(at) < Surface(body, at)) { blocked = true; break; }
                 }
                 if (blocked) continue;
-                Hurt(ref foe, damage, level);
+                Hurt(ref foe, damage, level, Gear.Nova);
                 foes[i] = foe;
                 strikes.Add(new Strike { at = foe.position, foe = i });
             }
@@ -241,7 +246,7 @@ namespace Infinigame.Core
                 {
                     position = from, velocity = inherit + (eject ? launchUp * 12 : velocity),
                     cruiseVelocity = eject ? inherit + velocity : float3.zero, ejectTime = 0.05f,
-                    damage = weapon.damage, life = weapon.life, homing = weapon.homing, blast = weapon.blast, airOnly = weapon.airOnly,
+                    weapon = weapon.needs, damage = weapon.damage, life = weapon.life, homing = weapon.homing, blast = weapon.blast, airOnly = weapon.airOnly,
                 });
             }
         }
@@ -403,14 +408,14 @@ namespace Infinigame.Core
                         if (!(hit = Crosses(bolt.position, step - foe.velocity * dt, foe.position, foe.size))) continue;
                         struckFoe = f;
                         // nothing short of a nuclear blast marks the citadel
-                        if (foe.kind != FoeKind.Base || bolt.blast >= Nuclear) { Hurt(ref foe, bolt.damage * (bolt.blast >= Nuclear && foe.kind == FoeKind.Mind ? 0.2f : 1), bolt.robot ? Difficulty.Normal : level); foe.recoil = 1; }
+                        if (foe.kind != FoeKind.Base || bolt.blast >= Nuclear) { Hurt(ref foe, bolt.damage * (bolt.blast >= Nuclear && foe.kind == FoeKind.Mind ? 0.2f : 1), bolt.robot ? Difficulty.Normal : level, bolt.robot ? null : bolt.weapon); foe.recoil = 1; }
                         foes[f] = foe;
                         // it ends on the near side of what it hit
                         at = foe.position - math.normalizesafe(step) * math.min(foe.size, math.distance(bolt.position, foe.position));
                     }
                 // the ground stops what misses
                 if (!hit) hit = ground = math.length(at) < (math.length(bolt.position) < body.SeaRadius ? body.GroundRadius(math.normalizesafe(at)) : Surface(body, at));
-                if (hit) struck?.Add(new Strike { at = at, blast = bolt.blast, ground = ground, level = bolt.level, foe = struckFoe, shield = blocked, hostile = bolt.hostile, robot = bolt.robot });
+                if (hit) struck?.Add(new Strike { at = at, blast = bolt.blast, ground = ground, weapon = bolt.robot || bolt.hostile ? null : bolt.weapon, level = bolt.level, foe = struckFoe, shield = blocked, hostile = bolt.hostile, robot = bolt.robot });
                 if (hit && !blocked && !bolt.hostile && bolt.blast >= 5f)
                     // a big enough bang catches whatever else is near, less the further off it is
                     for (int f = 0; f < foes.Count; f++)
@@ -419,7 +424,7 @@ namespace Infinigame.Core
                         if (foe.friendly || foe.health <= 0 || bolt.robot && foe.kind == FoeKind.Mind || shield.Blocks(at, foe.position - at, out _) || visible != null && !visible(at, foe.position)) continue;
                         float near = math.distance(foe.position, at) - foe.size;
                         if (near <= 0f || near >= bolt.blast || (foe.kind == FoeKind.Base && bolt.blast < Nuclear)) continue;
-                        Hurt(ref foe, bolt.damage * (1f - near / bolt.blast) * (bolt.blast >= Nuclear && foe.kind == FoeKind.Mind ? 0.2f : 1), bolt.robot ? Difficulty.Normal : level);
+                        Hurt(ref foe, bolt.damage * (1f - near / bolt.blast) * (bolt.blast >= Nuclear && foe.kind == FoeKind.Mind ? 0.2f : 1), bolt.robot ? Difficulty.Normal : level, bolt.robot ? null : bolt.weapon);
                         foes[f] = foe;
                     }
                 if (hit || (bolt.life -= dt) <= 0f)
@@ -444,7 +449,7 @@ namespace Infinigame.Core
         }
 
         // Beam damage is supplied per step; a rail ray damages every hull before the ground.
-        public static float3 Ray(List<Foe> foes, BodyDescriptor body, float3 from, float3 direction, float reach, float damage, bool pierce, Shield shield, List<Strike> struck, bool robot = false, Difficulty level = Difficulty.Normal)
+        public static float3 Ray(List<Foe> foes, BodyDescriptor body, float3 from, float3 direction, float reach, float damage, bool pierce, Shield shield, List<Strike> struck, bool robot = false, Difficulty level = Difficulty.Normal, Gear? weapon = null, bool wingmate = false)
         {
             direction = math.normalizesafe(direction, new float3(0, 0, 1));
             float3 end = from + direction * reach;
@@ -494,14 +499,14 @@ namespace Infinigame.Core
             foreach (var hit in hits)
             {
                 var foe = foes[hit.index];
-                Hurt(ref foe, damage, level);
+                Hurt(ref foe, damage, level, weapon, wingmate);
                 if (damage > 0) foe.recoil = 1;
                 foes[hit.index] = foe;
                 float3 at = from + direction * hit.distance;
                 struck?.Add(new Strike { at = at, foe = hit.index });
                 if (!pierce) return at;
             }
-            if (ground) struck?.Add(new Strike { at = end, ground = true, foe = -1, blast = 0.2f });
+            if (ground) struck?.Add(new Strike { at = end, ground = true, foe = -1, weapon = weapon, blast = 0.2f });
             return end;
         }
 

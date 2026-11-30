@@ -25,8 +25,8 @@ namespace Infinigame.Editor
             Run("/usr/bin/xcrun", "clang++", "-dynamiclib", "-fobjc-arc", "-arch", "arm64", "-arch", "x86_64",
                 "-mmacosx-version-min=10.15", "-install_name", "@rpath/libInfinigameVoice.dylib",
                 "-framework", "Foundation", "-framework", "AVFoundation", "-framework", "Speech",
-                "-framework", "CloudKit", "-framework", "Security",
-                "Assets/Plugins/iOS/InfinigameCloud.mm", "Assets/Plugins/iOS/InfinigameVoice.mm", "-o", Path.Combine(plugins, "libInfinigameVoice.dylib"));
+                "-framework", "GameKit", "-framework", "AppKit", "-framework", "CloudKit", "-framework", "Security",
+                "Assets/Plugins/iOS/InfinigameAchievements.mm", "Assets/Plugins/iOS/InfinigameCloud.mm", "Assets/Plugins/iOS/InfinigameVoice.mm", "-o", Path.Combine(plugins, "libInfinigameVoice.dylib"));
         }
         [PostProcessBuild(100)] public static void Finish(BuildTarget target, string path)
         {
@@ -43,7 +43,12 @@ namespace Infinigame.Editor
             if (target == BuildTarget.StandaloneOSX)
             {
                 string info = Path.GetFullPath(Path.Combine(contents, "Info.plist"));
-                Run("script/lib/mac-icon", contents);
+                if (macApp)
+                {
+                    Run("script/lib/mac-icon", contents);
+                    Run("/usr/bin/plutil", "-replace", "CFBundleIdentifier", "-string", PlayerSettings.GetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.iOS), info);
+                }
+                else Run("script/lib/mac-icon", contents, Path.Combine(Directory.GetDirectories(path, "*.xcodeproj")[0], "project.pbxproj"));
                 Run("script/build-number", info);
                 foreach (string key in new[] { "NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription" })
                     Run("/usr/bin/defaults", "write", info, key, "-string", "Speak to your robot companion using local dictation.");
@@ -74,6 +79,7 @@ namespace Infinigame.Editor
                 File.Copy(".github/iOS.entitlements", Path.Combine(path, "Infinigame.entitlements"), true);
                 project.SetBuildProperty(project.GetUnityMainTargetGuid(), "CODE_SIGN_ENTITLEMENTS", "Infinigame.entitlements");
                 project.AddFrameworkToProject(project.GetUnityFrameworkTargetGuid(), "CloudKit.framework", false);
+                project.AddFrameworkToProject(project.GetUnityFrameworkTargetGuid(), "GameKit.framework", false);
                 project.AddFrameworkToProject(project.GetUnityFrameworkTargetGuid(), "SafariServices.framework", false);
                 project.AddFrameworkToProject(project.GetUnityFrameworkTargetGuid(), "Speech.framework", false);
                 project.AddFrameworkToProject(project.GetUnityFrameworkTargetGuid(), "AVFoundation.framework", false);

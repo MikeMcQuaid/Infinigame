@@ -94,6 +94,12 @@ The game can start each tool's own sign-in from the settings page. It never show
 
 A save slot is one small JSON file (`Game.Save`): the system's seed, the depth, the mission stage, the gear bit set, fitted modules, colony resources, presence clock, moonfall, gate state, journal, talk breached outpost walls and armed/destroyed burrow demolition state. Worlds are never saved, since the seed remakes them. Save version 3 migrates earlier campaigns into the regional Earth progression without moving equipment bit positions. Save version 4 numbers levels from one, preserves earned ranks and keeps the wording prepared for that expedition. Saves also retain XP and the current mission checkpoint. War fronts also retain weapon exposure and whether their controlling mind is dead. Settings that belong to the device (detail, music, speech) are `PlayerPrefs`. Oracle credentials are separate from saves: Keychain on iOS and a local account file on desktop. [PRIVACY.md](PRIVACY.md) describes local storage, optional provider requests, on-device iOS speech recognition and TestFlight diagnostics; [TESTFLIGHT.md](TESTFLIGHT.md) holds public beta submission copy.
 
+### Achievements
+
+`Core/Achievements.cs` defines the 22 stable identifiers, targets and spoiler settings. Each save index belongs to the same achievement across versions. Combat credits the weapon that dealt the finishing damage, including delayed explosions. The two weapon checklists merge by weapon identity. Cumulative goals merge each installation’s contribution once when an expedition syncs. Cheats disable subsequent awards in that expedition on every difficulty.
+
+`AchievementCollection` keeps one collection per Game Center player and a separate local guest collection across all slots. Signed-in expedition saves also carry a copy for the same player so iCloud can restore individual weapon ticks. The GameKit bridge reads Apple’s progress before reporting increases and retries unacknowledged reports. Windows and the direct Mac download use the local collection. The store catalogue exports the same rules under stable Steam achievement names for a future Steamworks integration. [Registration and device checks](CI.md#register-the-game-center-achievements)
+
 ## Tests and tooling
 
 - `script/test` first checks TestFlight distribution, release gating and signing cleanup with `script/test-testflight`, then compiles every assembly with the editor's bundled compiler and runs the EditMode tests on its Mono, with no Unity process and no licence.

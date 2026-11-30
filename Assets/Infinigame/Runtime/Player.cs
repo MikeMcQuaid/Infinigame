@@ -345,7 +345,7 @@ namespace Infinigame
         }
 
         // The citadel and some moons have their own reference frame inside their parent's belt.
-        bool TraceRocks(float3 from, float3 to, float clearance, out Rock rock, out float3 normal, out float3 velocity, out int host)
+        bool TraceRocks(float3 from, float3 to, float clearance, out Rock rock, out float3 normal, out float3 velocity, out int host, bool flight = false)
         {
             var systemMap = system.Descriptor;
             for (host = system.Reference; host >= 0; host = systemMap.bodies[host].orbit.parent)
@@ -355,7 +355,9 @@ namespace Infinigame
                 bool local = host == system.Reference;
                 var turn = local ? quaternion.identity : systemMap.Turn(system.Reference, host, system.Clock);
                 float3 start = local ? from : systemMap.ToLocal(host, system.Clock, systemMap.ToInertial(system.Reference, system.Clock, from));
-                if (!Rings.Trace(body, start, start + math.rotate(turn, to - from), clearance, system.Clock, rocks, out rock, out normal, out velocity)) continue;
+                float3 end = start + math.rotate(turn, to - from);
+                if (flight && body.name == "Saturn" && Rings.EntersBand(body, start, end)) game.Feats?.Record(Feat.ThreadTheRings);
+                if (!Rings.Trace(body, start, end, clearance, system.Clock, rocks, out rock, out normal, out velocity)) continue;
                 if (!local)
                 {
                     systemMap.Rebase(host, system.Reference, system.Clock, ref rock.position, ref velocity);
@@ -499,7 +501,7 @@ namespace Infinigame
                 // a hard enough landing leaves its mark on the ground
                 if (crash > 0f) system.Bodies[system.Reference].Dig(ship.position, math.clamp(0.08f * ship.impact, 2f, 12f));
                 // the autopilot threads the rocks of a belt or a ring itself
-                if (frame > 0 && TraceRocks(before, ship.position, Combat.ShipRadius, out Rock rock, out float3 normal, out float3 moving, out int ringWorld))
+                if (frame > 0 && TraceRocks(before, ship.position, Combat.ShipRadius, out Rock rock, out float3 normal, out float3 moving, out int ringWorld, flight: true))
                 {
                     // a rock in the rings: bounce off it, and pay for how hard
                     float into = math.dot(ship.velocity - moving, normal);
@@ -847,7 +849,7 @@ namespace Infinigame
 
         void Interact()
         {
-            if (!flying && NearShip) { if (captive) game.Advance(); recall = false; (flying, riding) = (true, false); }
+            if (!flying && NearShip) { if (captive) { game.Feats?.Record(Feat.CatchARide); game.Advance(); } recall = false; (flying, riding) = (true, false); }
             else if (flying && ship.landed)
             {
                 float3 forward = math.rotate(ship.rotation, new float3(0, 0, 1));

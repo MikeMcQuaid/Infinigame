@@ -486,6 +486,9 @@ namespace Infinigame
                         if (math.distance(foe.position, centre) < 35) { foe.health = 0; game.Battle.Foes[i] = foe; }
                     }
                 }
+                if (site.stage == Campaign.FirstBurrow && !game.Player.Dead && (site.world != game.System.Reference
+                    || !new Burrow { origin = site.position, rotation = site.rotation }.Contains(game.Player.Position)))
+                    game.Feats?.Record(Feat.LastOneOut);
                 if (site.stage == game.Stage)
                     game.Hermit.Remark(AwaitingShipyard ? FactoryOrder : RegionalFactory != null ? game.Wording("factoryDelivery") : FactoryOrder + ". " + game.Wording("deliveryAfterBuild"));
                 game.Write();
@@ -528,12 +531,15 @@ namespace Infinigame
                     if (Local(game.Player.Position).z <= -329 || Rooms.walls[Rooms.escapeWall].broken && Local(game.Player.Position).z > 900)
                     {
                         game.Effects.Explode(Position, float3.zero, 200);
+                        game.Feats?.Record(Feat.EmergencyExit);
                         game.Advance();
                     }
                     else if (Escape <= 0) game.Player.Hurt(10000, "Caught inside the collapsing citadel");
                 }
                 return;
             }
+            if (spawned && World == game.System.Reference && stage == Campaign.Tower && !game.Player.flying && !LandingLocked && math.distancesq(game.Player.Position, Position) < Shield.radius * Shield.radius)
+                game.Feats?.Record(Feat.ThroughTheShield);
             if (spawned && !explainedShield && stage >= Campaign.Tower && stage < Campaign.Citadel && OuterLeft == 0)
             {
                 explainedShield = true;

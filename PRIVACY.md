@@ -1,6 +1,6 @@
 # Infinigame privacy policy
 
-Last updated: 29 November 2026.
+Last updated: 30 November 2026.
 
 Infinigame is developed by Mike McQuaid. This policy covers the game, including its iPhone and iPad beta. It has no developer-operated player account service, advertising or tracking analytics. Unity Analytics, Ads and cloud diagnostics are disabled. The developer does not automatically receive your saved games or conversations.
 
@@ -9,6 +9,10 @@ Infinigame is developed by Mike McQuaid. This policy covers the game, including 
 The game stores progress, world state, journal entries, companion conversations and preferences on your device. Diagnostic and performance logs may also be stored locally. These are not uploaded to the developer by the game. On iPhone, iPad and provisioned Mac builds, the three expedition saves also sync to your Apple Account’s private iCloud database. These include your progress, journal, saved companion conversations and generated expedition wording. A slot’s difficulty and look sensitivity travel with it. Model credentials, diagnostic logs and device-wide preferences stay outside the sync. Device backups follow your system and storage provider settings.
 
 Optional AI account details are kept separately from saved games. On iPhone and iPad, API keys and sign-in tokens are stored in Keychain. Desktop versions store them in a local account file and may also use provider credentials from the environment or provider command-line tools. No developer API key is bundled with the game.
+
+## Game Center achievements
+
+The game keeps achievement progress on your device across expedition slots. When you sign in to Game Center on iPhone, iPad or the Mac App Store or TestFlight build, it exchanges achievement identifiers and completion percentages with Apple. It uses your game-specific Game Center player identifier to keep your collection separate from other players on the device. Your private iCloud expedition saves can also include this identifier and progress, including individual weapon checkmarks. Signed-out play has its own local collection. Deleting an expedition leaves earned achievements in your collection.
 
 ## Optional AI services
 

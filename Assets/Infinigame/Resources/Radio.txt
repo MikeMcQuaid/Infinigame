@@ -5,13 +5,13 @@
 0	frogs	I can still play you the frogs our first surveyor heard. Years later a furnace crew recognised the call and moved the furnace nine metres. I still carry that recording.
 0	legs	Leg power restored. Walk a few steps. Only your emergency fists work until we recover a power cell.
 0	optics	Optics restored. Look up along my light. That ship above the crater is yours. We need to restore your suit before you can reach it.
-0	rescue	You are alive. I am your recovery robot. The living minds are consuming Earth. I can guide you to the first mind. Your suit is damaged. I’m restoring power.
+0	rescue	I am your recovery robot. The living minds are consuming Earth. I can guide you to the first mind. Your suit is damaged. I’m restoring power.
 0	scanFoundry	Foundry equipment identified: {subject}. Position confirmed {place}.
 0	scanLocal	The scanner recorded {subject}, found {place}.
 0	scanPresence	Presence contact: {subject}. The scanner located it {place}.
 0	scanSpecimen	Field observation: {subject}, recorded {place}.
 6	newSystem	We made it. Our charts call this star {star}. The ship came through with us. Our first foothold is on {world}. I have marked its approach.
-0	wake	You are not dead. You are not dead. Fight. Emergency power. Punch up through the rubble overhead.
+0	wake	You are alive. Punch up through the rubble!
 0	who	{name}. An autonomous recovery machine. I can keep this channel open wherever you go.
 1	defence	Repeated attack confirmed. Defensive weapons engaged.
 1	friendly	Do not punch the robodogs. We are on your side.

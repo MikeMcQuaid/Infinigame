@@ -3,6 +3,7 @@ using NUnit.Framework;
 
 namespace Infinigame.Tests
 {
+    [Category("PlatformServices")]
     public class CloudSlotTests
     {
         // Null is an unknown ancestor. An empty string is a known empty slot.

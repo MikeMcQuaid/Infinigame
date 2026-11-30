@@ -125,7 +125,7 @@ if [[ "$direct_download" == true ]]; then
   /usr/bin/ditto "$archive/Products/$(plutil -extract ApplicationProperties.ApplicationPath raw "$info")" "$app"
   cp "$scratch/profile" "$app/Contents/embedded.provisionprofile"
   cp .github/macOS.entitlements "$scratch/download.entitlements"
-  /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $application" \
+  /usr/libexec/PlistBuddy -c "Delete :com.apple.developer.game-center" -c "Add :com.apple.application-identifier string $application" \
     -c "Add :com.apple.developer.team-identifier string $team" \
     -c 'Add :com.apple.developer.icloud-container-environment string Production' "$scratch/download.entitlements"
   # Only the app needs entitlements. Its signature seals the nested code.

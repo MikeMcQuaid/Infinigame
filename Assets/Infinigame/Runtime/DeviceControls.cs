@@ -36,7 +36,7 @@ namespace Infinigame
         readonly int[] fingers = { -1, -1 };
         readonly Dictionary<int, (Vector2 at, float time)> taps = new Dictionary<int, (Vector2, float)>();
         bool trigger, leftTrigger, grip, menuHeld, primary, secondary, turning, cycling, leftPrimary, leftSecondary, stick;
-        StickNavigation navigation;
+        StickNavigation navigation, horizontalNavigation;
         TouchScreenKeyboard keyboard;
         readonly List<XRInputSubsystem> inputs = new List<XRInputSubsystem>();
 #if UNITY_EDITOR
@@ -274,6 +274,7 @@ namespace Infinigame
             int step = navigation.Read(pointing && !exploringMap ? left.axis.y : 0, pointing && !exploringMap ? right.axis.y : 0, Time.unscaledTime);
             c.up = step > 0;
             c.down = step < 0;
+            if (game.Page == Game.CollectionPage) c.menuAcross = horizontalNavigation.Read(left.axis.x, right.axis.x, Time.unscaledTime);
             if (pointing)
             {
                 c.menu |= right.secondary && !secondary;

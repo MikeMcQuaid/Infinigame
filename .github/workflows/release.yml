@@ -49,7 +49,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/package-desktop Windows
-      - name: Exercise iCloud save slots and the conflict menu in Unity
+      - name: Exercise cloud saves and achievements in Unity
         if: github.event_name == 'pull_request'
         uses: game-ci/unity-test-runner@32e57712352b500e17974b245a6dce9e11a73213 # v4.4.0
         env:
@@ -60,21 +60,23 @@ jobs:
         with:
           cliVersion: v0.1.76
           testMode: all
-          customParameters: -testFilter CloudS
+          customParameters: -testCategory PlatformServices
           githubToken: ''
           artifactsPath: Logs/CloudTests
-      - name: Confirm both cloud save suites ran
+      - name: Confirm the cloud save and achievement suites ran
         if: github.event_name == 'pull_request'
         run: |
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
-          suites = {'editmode': {'ReconcileAnExpedition'}, 'playmode': {
-              'TwoInstallationsResumeResolveOfflineProgressAndDeleteTheSameSlot', 'CloudSaveChoiceReloadsTheSelectedExpedition'}}
+          suites = {'editmode': {'ReconcileAnExpedition', 'EachWeaponNeedsItsOwnKill'}, 'playmode': {
+              'TwoInstallationsResumeResolveOfflineProgressAndDeleteTheSameSlot', 'CloudSaveChoiceReloadsTheSelectedExpedition',
+              'RetryRestoreAndSwitchAccountsWithoutMovingAwards', 'AchievementPagesHideTheStoryAndKeepPreviousAwardsAfterACheat',
+              'OneNuclearImpactAndFlyingIntoSaturnsRingsEarnTheirAwards'}}
           for mode, required in suites.items():
               cases = ET.parse(f'Logs/CloudTests/{mode}-results.xml').findall('.//test-case')
               if not required.issubset({c.get('methodname') for c in cases}) or any(c.get('result') != 'Passed' for c in cases):
-                  raise SystemExit(f'Missing or unsuccessful {mode} save tests')
-              print(f'{mode}: {len(cases)} save tests passed')
+                  raise SystemExit(f'Missing or unsuccessful {mode} cloud save or achievement tests')
+              print(f'{mode}: {len(cases)} cloud save and achievement tests passed')
           PY
       - name: Upload the Windows build
         if: env.PUBLISH == 'true' && steps.package.outputs.path != ''
@@ -108,6 +110,23 @@ jobs:
           echo "iOS device SDK $sdk"
           [[ "${sdk%%.*}" -ge 27 ]] || { echo 'TestFlight requires the iOS 27 SDK or newer.' >&2; exit 1; }
           script/test-testflight
+      - name: Check achievement metadata, artwork and Game Center access
+        env: &game-center
+          APP_STORE_KEY: ${{ secrets.NOTARIZATION_KEY }}
+          APP_STORE_KEY_ID: ${{ secrets.NOTARIZATION_KEY_ID }}
+          APP_STORE_ISSUER_ID: ${{ secrets.NOTARIZATION_ISSUER_ID }}
+        run: script/game-center --check
+      - name: Save the pull request achievement catalogue and artwork
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.tools.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Game-Center-preview
+          path: Build/Achievements
+          if-no-files-found: error
+      - name: Register Game Center achievements for testing
+        if: env.PUBLISH == 'true'
+        env: *game-center
+        run: script/game-center --register
       - name: Check tester groups and release notes
         id: groups
         env:
@@ -150,13 +169,16 @@ jobs:
           version: ${{ steps.plan-mac.outputs.release-version }}
           unity-email: ${{ secrets.UNITY_EMAIL }}
           unity-password: ${{ secrets.UNITY_PASSWORD }}
-      - name: Load the Mac CloudKit plug-in without an iCloud entitlement
+      - name: Check local saves and achievements without Apple entitlements
         if: ${{ !cancelled() && steps.compile-mac.outcome == 'success' }}
         run: |
           python3 - <<'PY'
           import ctypes
           bridge = ctypes.CDLL('Build/MacStore/Infinigame/PlugIns/libInfinigameVoice.dylib')
           bridge.InfinigameCloudAvailable.restype = ctypes.c_bool
+          bridge.InfinigameAchievementsStart.restype = ctypes.c_bool
+          if bridge.InfinigameAchievementsStart():
+              raise SystemExit('An unentitled app should use local achievements')
           bridge.InfinigameCloudExchange.restype = ctypes.c_void_p
           if bridge.InfinigameCloudAvailable() or bridge.InfinigameCloudExchange(0, None, None, None):
               raise SystemExit('An unentitled app should use local saves')

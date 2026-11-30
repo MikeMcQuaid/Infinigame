@@ -42,7 +42,9 @@ namespace Infinigame
             public Difficulty difficulty = Difficulty.Normal;
             public int fitted = -1;
             public double clock;
-            public bool gate;
+            public bool gate, usedCheats;
+            public string achievementOwner;
+            public Achievements achievements;
             public Presence presence = new Presence();
             public Moonfall fall = new Moonfall();
             public Colony cargo = new Colony { world = -1, robots = 0 };
@@ -63,6 +65,12 @@ namespace Infinigame
         string[] conflictChoices;
         CloudSaves.Copy offeredCopy;
         public static Func<string, CloudSaves> OpenCloud = CloudSaves.Open;
+        AchievementCollection collection;
+        public Achievements Feats => !Title && !Dead && !save.usedCheats && !GodMode ? collection?.Book : null;
+        public const string CollectionPage = "Achievements";
+        public static int AchievementRowsPerColumn => (Achievements.Catalogue.Length + 1) / 2;
+        public string AchievementTotal => $"{Achievements.Catalogue.Where((a, i) => collection.Book.Count((Feat)i) == a.target).Count()} / {Achievements.Catalogue.Length} ACHIEVEMENTS";
+        readonly Queue<string> achievementNews = new Queue<string>();
         float nextCloudCheck;
         bool AtSlotMenu => Ready && Title && Page == null && !Confirming;
 
@@ -97,7 +105,7 @@ namespace Infinigame
         bool fromMap;
         int previousTab;
         public float MapZoom { get; private set; } = 1;
-        public static readonly string[] Menu = { "Resume", "Controls", "Expedition map", Settings, Cheats, "Recentre VR", "New game", "Quit to title", "Quit to desktop" };
+        public static readonly string[] Menu = { "Resume", "Controls", "Expedition map", CollectionPage, Settings, Cheats, "Recentre VR", "New game", "Quit to title", "Quit to desktop" };
         public static readonly string[] Confirm = { "Keep playing", "Quit" }, Over = { "Try again" };
 
         public SolarSystem System { get; private set; }
@@ -190,11 +198,41 @@ namespace Infinigame
         public string Epitaph { get; private set; }
         public string Tally { get; private set; }
         // The menu on screen, if any.
+        string[] AchievementRows() => Achievements.Catalogue.Select((def, i) => {
+            int count = collection.Book.Count((Feat)i);
+            if (def.secret && count == 0) return "?    Secret achievement";
+            if (count == def.target) return "✓    " + def.title;
+            return "○    " + def.title;
+        }).Append("Back").ToArray();
+
+        public string AchievementProgress(int i)
+        {
+            var def = Achievements.Catalogue[i];
+            int count = collection.Book.Count((Feat)i);
+            return count < def.target && (!def.secret || count > 0) ? $"{count}/{def.target}" : "";
+        }
+
+        string AchievementHint()
+        {
+            int i = Selected;
+            if (i >= Achievements.Catalogue.Length) return "";
+            var def = Achievements.Catalogue[i];
+            if (def.secret && collection.Book.Count((Feat)i) == 0) return "Revealed as you explore the story.";
+            var feat = (Feat)i;
+            if (feat != Feat.ToolsOfTheTrade && feat != Feat.WeaponsCheck) return def.description;
+            bool suit = feat == Feat.ToolsOfTheTrade;
+            int mask = suit ? collection.Book.suitMask : collection.Book.shipMask;
+            var weapons = suit ? Combat.Arms : Combat.Guns;
+            return def.description + "\n" + string.Join("  ·  ", weapons.Select((w, n) => (mask & 1 << n) != 0 || collection.Book.Count(feat) == def.target
+                ? "✓ " + w.name : Player.Has(w.needs) ? "○ " + w.name : "Undiscovered"));
+        }
+
         public string[] Items => Levelling ? Enumerable.Range(0, Progression.ranks.Length)
             .Select(i => (upgrade == (Upgrade)i ? "•  " : "") + Progression.Preview((Upgrade)i, Player.Weapon.damage))
             .Append(upgrade.HasValue ? "Confirm upgrade" : "Select an attribute").ToArray()
             : Page == "Fleet orders" ? new[] { $"ORDERS   ·   {Escorts.order.ToString().ToUpperInvariant()}", "Back" }
             : Dead ? Over : Confirming ? new[] { "Cancel", "Confirm" }
+            : Page == CollectionPage ? AchievementRows()
             : Page == CloudConflict ? conflictChoices
             : Page == NewDifficulty ? Enum.GetNames(typeof(Difficulty)).Append("Back").ToArray()
             : Page == Cheats ? new[] { "Choose mission", "Take every weapon and all gear", "Mend suit and hull", "Next system", $"INVULNERABLE   ·   {(GodMode ? "ON" : "OFF")}", "Back" }
@@ -212,18 +250,20 @@ namespace Infinigame
                 $"DETAIL   ·   {QualitySettings.names[QualitySettings.GetQualityLevel()].ToUpperInvariant()}", $"MUSIC   ·   {(Music.Muted ? "OFF" : "ON")}",
                 $"LOOK SPEED   ·   {DesktopControls.Sensitivity:0.00}", $"FULL SCREEN   ·   {(Screen.fullScreen ? "ON" : "OFF")}", $"ROBOT VOICE   ·   {(Speech.Muted ? "OFF" : "ON")}", $"ROBOT SUBTITLES   ·   {(Subtitles ? "ON" : "OFF")}", $"SHIP STICK PITCH   ·   {(InvertShipPitch ? "INVERTED" : "NORMAL")}",
             }.Skip(Application.isMobilePlatform ? 4 : 0).Take(DialCount).Append($"DIFFICULTY   ·   {Challenge.ToString().ToUpperInvariant()}").Concat(DeviceControls.VR ? new[] { HandAlignment, WristAlignment } : Array.Empty<string>()).Append(Writers).Append("Back").ToArray()
-            : Title ? slots.Select((label, i) => cloud?.Conflicts[i] == null ? label : $"SLOT {i + 1}   ·   CHOOSE SAVE COPY").Append(Writers).Concat(Enumerable.Range(0, Slots).Where(slot => File.Exists(SlotPath(slot))).Select(slot => $"Delete slot {slot + 1}")).Concat(CheatsUnlocked ? new[] { Cheats, Settings, "Quit to desktop" } : new[] { Settings, "Quit to desktop" }).Where(item => item != "Quit to desktop" || Application.platform != RuntimePlatform.IPhonePlayer).ToArray()
+            : Title ? slots.Select((label, i) => cloud?.Conflicts[i] == null ? label : $"SLOT {i + 1}   ·   CHOOSE SAVE COPY").Append(Writers).Append(CollectionPage).Concat(Enumerable.Range(0, Slots).Where(slot => File.Exists(SlotPath(slot))).Select(slot => $"Delete slot {slot + 1}")).Concat(CheatsUnlocked ? new[] { Cheats, Settings, "Quit to desktop" } : new[] { Settings, "Quit to desktop" }).Where(item => item != "Quit to desktop" || Application.platform != RuntimePlatform.IPhonePlayer).ToArray()
             : Menu.Where(item => (item != "Quit to desktop" || Application.platform != RuntimePlatform.IPhonePlayer) && (item != Cheats || CheatsUnlocked) && (item != "Recentre VR" || DeviceControls.VR)).ToArray();
         // On a voice's page: how the player stands with it and what it has been asked for so far,
         // and what the highlighted item would do.
         bool Connected(int i) => signedIn[i] == "YOUR OWN KEY" || signedIn[i]?.StartsWith("SIGNED IN") == true;
         public string Standing => Voice < 0 ? null : $"{signedIn[Voice]}{(Oracle.Enabled && Voice == Oracle.Voice && Connected(Voice) ? "   ·   IN USE" : "")}   ·   {Oracle.Used(Voice)}";
-        public string Hint => Page == WristAlignment ? "Raise your left arm to preview. Adjust the distance along your arm, clearance above it, mounting side and screen angle."
+        public string Hint => Page == CollectionPage ? AchievementHint()
+            : Page == null && Title && Selected == Slots + 1 ? "View your achievements across expeditions."
+            : Page == WristAlignment ? "Raise your left arm to preview. Adjust the distance along your arm, clearance above it, mounting side and screen angle."
             : Page == HandAlignment ? "Hold the controllers naturally. Setback slides both gloves towards your elbows. Yaw and roll mirror between hands."
             : Page == "Fleet orders" ? Frontier.FleetHint
 
-            : Page == Cheats ? Selected == 1 ? "RECOVER ALL SUIT MODULES, SHIP SYSTEMS AND TORPEDOES"
-                : "CHOOSE A MISSION OR PREPARE THE FACTORY AND CONQUESTS REQUIRED FOR MOON ENGINES"
+            : Page == Cheats || Page == "Missions" ? (Page == Cheats && Selected == 1 ? "Recover all suit modules, ship systems and torpedoes. "
+                : Selected == 0 && Page == Cheats ? "Choose a mission with its prerequisites in place. " : "") + "Using a cheat disables further achievements for this expedition."
             : Page == Writers || Page == null && Title && Selected == Slots ? "Choose one account to personalise the story, mission guidance and scanner journal for this expedition. Ask your robot follow-up questions by text or voice."
             : Page == NewDifficulty || Page == Settings && Selected == DialCount ? "Creative keeps you alive and drops foes in one hit. Realistic makes weapons lethal on both sides."
             : Page == CloudConflict ? $"Slot {pendingSlot + 1} changed on two devices. Choose the expedition to keep on both."
@@ -348,6 +388,7 @@ namespace Infinigame
                 read.progression.level = 1 + read.progression.ranks.Sum();
                 read.checkpoint.level = 1 + read.checkpoint.ranks.Sum();
             }
+            collection?.Restore(read.achievementOwner, read.achievements);
             read.version = 5;
             return read;
         }
@@ -399,6 +440,7 @@ namespace Infinigame
             Application.targetFrameRate = 60;
             Cursor.lockState = CursorLockMode.Locked;
             cloud = OpenCloud(Application.persistentDataPath);
+            collection = AchievementCollection.Open(achievementNews.Enqueue);
             // the slot played last is the one written last
             for (int slot = 1; slot < Slots; slot++)
                 if (File.GetLastWriteTimeUtc(SlotPath(slot)) > File.GetLastWriteTimeUtc(SlotPath(Slot)))
@@ -709,6 +751,11 @@ namespace Infinigame
                 }
                 return;
             }
+            var owner = collection.Owner;
+            collection.Tick(Time.unscaledTime);
+            if (owner != collection.Owner) { achievementNews.Clear(); collection.Restore(save.achievementOwner, save.achievements); }
+            if (achievementNews.Count > 0 && !Title && !Paused && !Dead && !Hermit.Talking && !Player.SystemView && Time.unscaledTime - NoticeAt > 4)
+                Notify(achievementNews.Dequeue());
             if (cloud != null && !syncing && (AtSlotMenu || !Title) && Time.unscaledTime >= nextCloudCheck) CheckCloud();
             if (!Ready) return;
             if (DeviceControls.VR)
@@ -753,9 +800,9 @@ namespace Infinigame
                 }
                 if (action == 3) { mapOpen = map = c.systemView = ShowControls = false; }
                 if (action == 5) Frontier.BuildFactory(Frontier.CanBuild(2) ? 2 : 0);
-                if (action == 4 || action == 9)
+                if (action == 4 || action == 9 || action == 10)
                 {
-                    Pause(); fromMap = action != 9; Page = action == 4 ? "Fleet orders" : null;
+                    Pause(); fromMap = action != 9; Page = action == 4 ? "Fleet orders" : action == 10 ? CollectionPage : null;
                     Selected = 0; ShowControls = false;
                     mapOpen = map = c.systemView = false; c = default;
                 }
@@ -795,6 +842,11 @@ namespace Infinigame
                 if (hover >= 0 && (c.click || !DeviceControls.VR && c.pointer != lastPointer) && !c.up && !c.down) Selected = hover;
                 lastPointer = c.pointer;
                 if (c.up || c.down) Selected = (Selected + (c.down ? 1 : Items.Length - 1)) % Items.Length;
+                else if (Page == CollectionPage && c.menuAcross != 0 && Selected < Achievements.Catalogue.Length)
+                {
+                    int neighbour = Selected + Math.Sign(c.menuAcross) * AchievementRowsPerColumn;
+                    if (neighbour >= 0 && neighbour < Achievements.Catalogue.Length) Selected = neighbour;
+                }
                 if (Levelling) c.menu = false;
                 if (c.menu && (Confirming || Page != null)) Back();
                 // escape leaves the pause menu, but the only way off the title page is to choose
@@ -861,7 +913,7 @@ namespace Infinigame
                             if (burial != null) Destroy(burial.gameObject);
                             Player.ClimbOut(BurialExit(Stage <= Campaign.Stranger ? Player.walker.forward : Hermit.RescueFacing));
                             rebuildingUnderground = false;
-                            if (Stage == Campaign.Buried) Advance();
+                            if (Stage == Campaign.Buried) { Feats?.Record(Feat.Daylight); Advance(); }
                         }
                     }
                     c.interfaceActive = true;
@@ -928,10 +980,14 @@ namespace Infinigame
         }
 
         // A blast at a point in the frame of the body the player is at: a crater in its ground.
-        public void Dig(float3 point, float size)
+        public void Dig(float3 point, float size, bool playerWeapon = false)
         {
             if (Buried || Tutorial.Locked) return;
-            System.Bodies[System.Reference].Dig(point, size);
+            if (System.Bodies[System.Reference].Dig(point, size) && playerWeapon)
+            {
+                Feats?.Add(Feat.Groundbreaking);
+                if (size * 2 >= 20) Feats?.Record(Feat.LeaveAMark);
+            }
             Player.Shaken(point, size);
         }
 
@@ -1005,7 +1061,7 @@ namespace Infinigame
             // riding along, the hermit says at once what he makes of the next one
             if (Stage != Campaign.Stranger && Outpost.Demolition <= 0) Hermit.Remark(Hermit.Briefing);
             if (done.wins.Contains(Gear.Capacitor)) Hermit.Remark(Wording("poweredPunch"));
-            if (done.wins.Contains(Gear.Stealth)) Hermit.Remark(Wording("cloak"));
+            if (done.wins.Contains(Gear.Stealth)) { Feats?.Record(Feat.NowYouSeeMe); Hermit.Remark(Wording("cloak")); }
             Write();
         }
 
@@ -1028,6 +1084,7 @@ namespace Infinigame
         public void Jump(int stage)
         {
             Title = false;
+            save.usedCheats = true;
             save.stage = math.clamp(stage, 0, Campaign.Won);
             save.fall = new Moonfall(); save.gate = false;
             var system = System.Descriptor;
@@ -1174,6 +1231,7 @@ namespace Infinigame
         void Switch(int slot, Difficulty? difficulty = null)
         {
             Slot = slot;
+            GodMode = false;
             save = Read(slot);
             if (difficulty.HasValue) save.difficulty = difficulty.Value;
             DesktopControls.Sensitivity = save.look;
@@ -1256,6 +1314,9 @@ namespace Infinigame
             {
                 if (Selected < Progression.ranks.Length) { upgrade = (Upgrade)Selected; return; }
                 if (!upgrade.HasValue || !Progression.Improve(upgrade.Value)) return;
+                Feats?.Record(Feat.FieldTested, Progression.level);
+                Feats?.Record(Feat.Specialist, Progression.ranks.Max());
+                Feats?.Record(Feat.AllRounder, Progression.ranks.Count(rank => rank > 0));
                 Player.health = Player.MaxHealth;
                 Player.hull = Player.MaxHull;
                 Player.energy = Player.MaxEnergy;
@@ -1278,7 +1339,7 @@ namespace Infinigame
                 Page = null; Title = false; Began = Time.unscaledTime;
                 if (pending == "new")
                 {
-                    save.difficulty = difficulty; Forfeit(); StartCoroutine(LoadExpedition(false));
+                    save.usedCheats = GodMode = false; save.difficulty = difficulty; Forfeit(); StartCoroutine(LoadExpedition(false));
                 }
                 else Switch(pendingSlot, difficulty);
                 pending = null; return;
@@ -1310,6 +1371,7 @@ namespace Infinigame
                 pendingSlot = int.Parse(Items[Selected].Substring(12)) - 1;
                 pending = "delete"; Confirmation = $"Delete slot {pendingSlot + 1}? This cannot be undone."; Confirming = true; Selected = 0; return;
             }
+            if (Page == Cheats && Selected >= 1 && Selected <= 4) { save.usedCheats = true; Write(); }
             if (Page == Cheats && Selected == 4) { GodMode = !GodMode; return; }
             if (Page == Cheats && Selected < 4)
             {
@@ -1395,8 +1457,15 @@ namespace Infinigame
                 else Switch(Selected);
                 return;
             }
+            if (Page == CollectionPage)
+            {
+                if (Selected == Achievements.Catalogue.Length) Back();
+                return;
+            }
             switch (Items[Selected])
             {
+                case CollectionPage:
+                    Page = CollectionPage; Selected = 0; break;
                 case "Expedition map":
                     MapPage = 0; MapSelection = System.Reference; MapPan = Vector2.zero; mapOpen = true; Resume(); break;
                 case Writers:
@@ -1545,6 +1614,7 @@ namespace Infinigame
         public void Remember(Entry entry)
         {
             save.journal.Add(entry);
+            Feats?.Record(Feat.FieldNotes, save.journal.Count);
             GainExperience(15);
             Sounds.Chime();
             Write();
@@ -1552,6 +1622,11 @@ namespace Infinigame
 
         public void Write()
         {
+            if (collection != null && collection.Owner.Length > 0)
+            {
+                save.achievementOwner = collection.Owner;
+                save.achievements = collection.Book;
+            }
             string json = JsonUtility.ToJson(save);
             if (cloud == null) { File.WriteAllText(SlotPath(Slot), json); return; }
             CloudSaves.Replace(SlotPath(Slot), json);
