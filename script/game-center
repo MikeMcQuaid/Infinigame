@@ -29,7 +29,15 @@ class GameCenter < TestFlight
 
   def register(rows, apply:)
     detail = request('GET', "/v1/apps/#{@app.fetch('id')}/gameCenterDetail").fetch('data')
-    raise 'Enable Game Center for Infinigame in App Store Connect' unless detail
+    if detail.nil?
+      unless apply
+        puts "Would enable Game Center for Infinigame and register #{rows.size} achievements with English (UK) text and artwork"
+        return
+      end
+      detail = request('POST', '/v1/gameCenterDetails', { data: {
+        type: 'gameCenterDetails', relationships: { app: { data: { type: 'apps', id: @app.fetch('id') } } }
+      } }).fetch('data')
+    end
     game_versions = list("/v1/gameCenterDetails/#{detail.fetch('id')}/gameCenterAppVersions")
     enabled = game_versions.count { |v| v.dig('attributes', 'enabled') }
     puts "Game Center accessible for Infinigame: #{enabled} enabled app versions"

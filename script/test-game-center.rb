@@ -18,15 +18,17 @@ class GameCenterFixture < GameCenter
   attr_reader :writes
   attr_accessor :fail_upload, :deny_read
 
-  def initialize(entry)
+  def initialize(entry, game_center_enabled: true)
     @entry = entry
     @app = { 'id' => 'app' }
     @records = {}
+    @records['detail'] = { 'type' => 'gameCenterDetails', 'id' => 'detail' } if game_center_enabled
     @writes = []
   end
 
   def list(path, _query = {})
     raise "Forbidden: #{path}" if deny_read == path
+    raise 'Game Center must be enabled before listing its records' unless @records['detail']
     case path
     when '/v1/gameCenterDetails/detail/gameCenterAppVersions' then [{ 'attributes' => { 'enabled' => true } }]
     when '/v1/gameCenterDetails/detail/gameCenterAchievementsV2' then [@records['achievement']].compact
@@ -38,11 +40,19 @@ class GameCenterFixture < GameCenter
   end
 
   def request(method, path, body = nil)
+    raise "Forbidden: #{path}" if method == 'GET' && deny_read == path
     @writes << [method, path] if method != 'GET'
     data = body && JSON.parse(JSON.generate(body)).fetch('data')
     record = case [method, path]
-    when ['GET', '/v1/apps/app/gameCenterDetail'] then { 'type' => 'gameCenterDetails', 'id' => 'detail' }
+    when ['GET', '/v1/apps/app/gameCenterDetail'] then @records['detail']
+    when ['POST', '/v1/gameCenterDetails']
+      raise 'Game Center already enabled' if @records['detail']
+      raise 'Expected to enable Game Center for the selected app' unless data == {
+        'type' => 'gameCenterDetails', 'relationships' => { 'app' => { 'data' => { 'type' => 'apps', 'id' => 'app' } } }
+      }
+      @records['detail'] = { 'type' => 'gameCenterDetails', 'id' => 'detail' }
     when ['POST', '/v2/gameCenterAchievements']
+      raise 'Wrong Game Center detail' unless data.dig('relationships', 'gameCenterDetail', 'data') == @records.fetch('detail')
       raise 'Missing inline version' unless body[:included] == body.dig(:data, :relationships, :versions, :data)
       raise 'Wrong achievement' unless data.fetch('attributes') == {
         'vendorIdentifier' => @entry[:apple_id], 'referenceName' => @entry[:title], 'points' => @entry[:points],
@@ -89,6 +99,27 @@ rows.each do |row|
 end
 
 entry = rows.first
+fresh = GameCenterFixture.new(entry, game_center_enabled: false)
+fresh.register([entry], apply: false)
+abort 'Previewing first-time setup must not write' unless fresh.writes.empty?
+fresh.deny_read = '/v1/apps/app/gameCenterDetail'
+begin
+  fresh.register([entry], apply: true)
+  abort 'Registration must stop if the key cannot read the Game Center detail'
+rescue RuntimeError => error
+  raise unless error.message.start_with?('Forbidden:')
+end
+abort 'Denied access must not trigger first-time setup' unless fresh.writes.empty?
+fresh.deny_read = nil
+fresh.register([entry], apply: true)
+abort 'First registration must enable Game Center before creating the achievement' unless fresh.writes.map(&:last) == %w[
+  /v1/gameCenterDetails /v2/gameCenterAchievements /v2/gameCenterAchievementLocalizations
+  /v2/gameCenterAchievementImages /v2/gameCenterAchievementImages/art
+]
+fresh.writes.clear
+fresh.register([entry], apply: true)
+abort 'Retrying first-time setup must reuse the detail and achievement' unless fresh.writes.empty?
+
 apple = GameCenterFixture.new(entry)
 apple.register([entry], apply: false)
 abort 'Checking a missing achievement must not write' unless apple.writes.empty?
