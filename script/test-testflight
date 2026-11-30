@@ -20,6 +20,12 @@ end
 abort 'Only a push to main may publish builds' unless workflow.dig('env', 'PUBLISH') ==
   "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}"
 steps = mac.fetch('steps')
+check = steps.find { |s| s['run'] == 'script/game-center --check' }
+register = steps.find { |s| s['run'] == 'script/game-center --register' }
+abort 'Check the Game Center catalogue with Apple on trusted PRs and gate registration on main pushes' unless
+  check && !check.key?('if') && register && register['if'] == "env.PUBLISH == 'true'" &&
+  steps.index(check) < steps.index(register) && check.fetch('env') == register.fetch('env') &&
+  check.dig('env', 'APP_STORE_KEY') == '${{ secrets.NOTARIZATION_KEY }}'
 abort 'Prepare the shared Unity editor only once' unless steps.count { |s| s['uses'] == './.github/actions/prepare-unity' } == 1
 prepare = YAML.safe_load(File.read('.github/actions/prepare-unity/action.yml')).dig('runs', 'steps')
 install = prepare.find { |s| s.dig('env', 'EDITOR_REVISION') }.fetch('run')
@@ -28,7 +34,7 @@ abort 'Cold Apple runners need the standalone Unity CLI to install both pinned m
   install.include?('--module mac-il2cpp ios') && install.include?('--accept-eula')
 cloud = jobs.fetch('windows').fetch('steps').find { |s| s['uses'].to_s.start_with?('game-ci/unity-test-runner@') }
 abort 'Run both cloud suites with the supported GameCI coverage setting' unless
-  cloud.dig('with', 'testMode') == 'all' && cloud.dig('with', 'customParameters') == '-testFilter CloudS' &&
+  cloud.dig('with', 'testMode') == 'all' && cloud.dig('with', 'customParameters') == '-testCategory PlatformServices' &&
   !cloud.fetch('with').key?('coverageEnabled') && cloud.dig('env', 'GAME_CI_COVERAGE_ENABLED') == 'false'
 by_id = steps.select { |s| s['id'] }.to_h { |s| [s['id'], s] }
 targets = %w[mac ios]
@@ -72,6 +78,7 @@ abort 'Distribute uploaded builds on Linux on main pushes' unless dist['runs-on'
   dist.fetch('steps').select { |step| step.key?('run') }.map { |step| step['run'] } == ['ruby .github/testflight.rb public'] * 2
 puts 'TestFlight workflow checks passed'
 WORKFLOW
+ruby script/test-game-center.rb
 script/check-cloud-schema
 mkdir -p tmp
 scratch="$(mktemp -d "$PWD/tmp/test-testflight.XXXXXX")"
@@ -235,6 +242,7 @@ cat > "$scratch/bin/xcrun" <<'XCRUN'
 #!/bin/bash
 set -euo pipefail
 case "$1 $2" in
+  'actool '*|'assetutil '*) exec /usr/bin/xcrun "$@" ;;
   'notarytool submit')
     echo submit >> "$TESTFLIGHT_TEST_DIRECTORY/notary-calls"
     unzip -p "$3" Infinigame.app/Contents/signature | grep -qx developer-id
@@ -320,7 +328,7 @@ uuid="$(uuidgen)"
 plutil -create xml1 "$scratch/profile.plist"
 /usr/libexec/PlistBuddy -c "Add :UUID string $uuid" \
   -c 'Add :TeamIdentifier array' -c 'Add :TeamIdentifier:0 string ABCDEFGHIJ' \
-  -c 'Add :Entitlements dict' \
+  -c 'Add :Entitlements dict' -c 'Add :Entitlements:com.apple.developer.game-center bool true' \
   -c 'Add :Entitlements:com.apple.developer.icloud-container-identifiers array' \
   -c 'Add :Entitlements:com.apple.developer.icloud-container-identifiers:0 string iCloud.com.mikemcquaid.Infinigame' \
   -c 'Add :Entitlements:com.apple.developer.icloud-services array' \
@@ -471,6 +479,9 @@ done
 [[ -f "$archived/embedded.provisionprofile" && "$(cat "$archived/signature")" == app-store && ! -s "$archived/Frameworks/UnityPlayer.dylib" ]]
 unzip -p "$scratch/Build/Infinigame-macOS.zip" Infinigame/Infinigame.app/Contents/signature | grep -qx developer-id
 unzip -p "$scratch/Build/Infinigame-macOS.zip" Infinigame/Infinigame.app/Contents/Info.plist > "$scratch/icon.plist"
+test "$(plutil -extract CFBundleIconName raw "$scratch/icon.plist")" = PlayerIcon
+unzip -p "$scratch/Build/Infinigame-macOS.zip" Infinigame/Infinigame.app/Contents/Resources/Assets.car > "$scratch/icons.car"
+xcrun assetutil --info "$scratch/icons.car" | python3 -c 'import json, sys; assert any(asset.get("Name") == "PlayerIcon" for asset in json.load(sys.stdin))'
 icon=$(plutil -extract CFBundleIconFile raw "$scratch/icon.plist")
 unzip -p "$scratch/Build/Infinigame-macOS.zip" "Infinigame/Infinigame.app/Contents/Resources/$icon" > "$scratch/download.icns"
 iconutil -c iconset "$scratch/download.icns" -o "$scratch/download.iconset"

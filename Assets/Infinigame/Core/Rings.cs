@@ -26,6 +26,24 @@ namespace Infinigame.Core
         public static float Size(BodyDescriptor body, int size) => body.ringRock / (1 << size);
         public static float Cell(BodyDescriptor body, int size) => 120f * Size(body, size);
 
+        // Clip the flight segment to the ring's height, then test its nearest and furthest radii.
+        public static bool EntersBand(BodyDescriptor body, float3 from, float3 to)
+        {
+            float3 delta = to - from;
+            if (math.min(from.y, to.y) > body.ringThick || math.max(from.y, to.y) < -body.ringThick) return false;
+            float2 a = from.xz, b = to.xz;
+            if (delta.y != 0)
+            {
+                float low = (-body.ringThick - from.y) / delta.y, high = (body.ringThick - from.y) / delta.y;
+                a += delta.xz * math.saturate(math.min(low, high));
+                b = from.xz + delta.xz * math.saturate(math.max(low, high));
+            }
+            float2 span = b - a;
+            float2 nearest = a + span * math.saturate(-math.dot(a, span) / math.max(math.lengthsq(span), 1e-12f));
+            return math.lengthsq(nearest) <= body.ringOuter * body.ringOuter
+                && math.max(math.lengthsq(a), math.lengthsq(b)) >= body.ringInner * body.ringInner;
+        }
+
         public static int Bands(BodyDescriptor body, int size) => (int)math.ceil((body.ringOuter - body.ringInner) / Cell(body, size));
 
         public static int Sectors(BodyDescriptor body, int size, int band) =>

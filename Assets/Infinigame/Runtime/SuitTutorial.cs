@@ -35,18 +35,18 @@ namespace Infinigame
         {
             if (game.Buried)
             {
-                if (!wakeSpoken && !game.PreparingOpening)
+                if (!wakeSpoken)
                 {
                     wakeSpoken = true;
-                    game.Hermit.Remark(game.Wording("wake"));
+                    game.Hermit.Remark(game.Wording("wake"), brief: true);
                 }
+                if (game.Stage == Campaign.Buried) game.Speech.Prepare(game.Wording("rescue"));
                 c.look = c.move = Vector2.zero; c.jump = false;
                 return;
             }
             if (game.Stage != Campaign.Stranger) return;
             if (phase == 0)
             {
-                if (game.PreparingOpening) { c = default; return; }
                 game.Hermit.Remark(game.Wording("rescue"));
                 phase = 1; elapsed = 0;
             }

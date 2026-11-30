@@ -17,6 +17,7 @@ if [[ -n "${INFINIGAME_APPLE_TEAM:-}" ]]; then
 fi
 if [ ! -d $app ] || [ ! -f "$stamp" ] || [ -n "$(find Assets Packages ProjectSettings ThirdParty/Festival script/build script/lib/build-target script/lib/burst script/lib/mac-icon .github/macOS.entitlements script/build-speech STORY.md MISSIONS.md FACTIONS.md COLONIES.md -newer "$stamp" -print -quit)" ] ||
   { [[ -n "${INFINIGAME_APPLE_TEAM:-}" ]] && [[ "$(cat "$stamp")" != "$INFINIGAME_APPLE_TEAM" ]]; } ||
+  [[ ! -s "$app/Contents/Resources/Assets.car" || "$(plutil -extract CFBundleIconName raw "$app/Contents/Info.plist" 2>/dev/null)" != PlayerIcon ]] ||
   ! cmp -s Build/mac-player-icon.icns "$app/Contents/Resources/PlayerIcon.icns" ||
   [[ "$(plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist" 2>/dev/null)" != PlayerIcon.icns ]] ||
   { burst_required && [ -z "$(burst_library StandaloneOSX || true)" ]; }; then

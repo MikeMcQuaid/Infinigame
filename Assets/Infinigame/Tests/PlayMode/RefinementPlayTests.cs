@@ -322,6 +322,8 @@ namespace Infinigame.Tests
         [UnityTest] public IEnumerator RecoveryRobotWaitsBeyondTheExitWhileDialogueIsBeingPrepared()
         {
             var reply = new System.Threading.Tasks.TaskCompletionSource<bool>();
+            var rendered = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            Speech.Render = (words, directory) => { rendered.Enqueue(words); return null; };
             Oracle.Ask = async (persona, prompt) => { await reply.Task; return prompt; };
             game.Jump(Campaign.Buried);
             Oracle.Voice = 1;
@@ -329,6 +331,9 @@ namespace Infinigame.Tests
             {
                 yield return Until(() => game.PreparingOpening);
                 var robot = game.Hermit.Position;
+                string greeting = game.Wording("rescue");
+                yield return Until(() => rendered.Contains(greeting));
+                Assert.IsTrue(game.Buried);
                 yield return Press(new Controls { fire = true });
                 yield return Press(new Controls { fire = true });
                 Assert.AreEqual(Campaign.Stranger, game.Stage);
@@ -346,9 +351,10 @@ namespace Infinigame.Tests
                     Assert.That(Body.GroundRadius(up), Is.EqualTo(math.length(Player.Position)).Within(0.15f),
                         "The crater rim must leave a clear view of the whole robot");
                 }
+                yield return Until(() => game.Hermit.Line == greeting);
+                Assert.IsFalse(reply.Task.IsCompleted, "Speech starts even if the language model has yet to answer");
+                Assert.AreEqual(1, rendered.Count(line => line == greeting));
                 reply.SetResult(true);
-                yield return Until(() => game.Hermit.Line.Contains("recovery robot"));
-                StringAssert.Contains("recovery robot", game.Hermit.Line);
                 Assert.Less(math.distance(robot, game.Hermit.Position), 0.01f, "Speaking must not move the robot");
                 yield return ReworkShot("recovery-at-the-exit");
             }
@@ -590,7 +596,7 @@ namespace Infinigame.Tests
             finally { DeviceControls.SimulateHeadset = false; }
         }
 
-        [UnityTest] public IEnumerator IndexOpeningWaitsForTheRobotsOwnWords()
+        [UnityTest] public IEnumerator IndexOpeningSpeaksUnderRubbleAndUsesPreparedRescue()
         {
             var result = new System.Threading.Tasks.TaskCompletionSource<string>();
             string batch = null;
@@ -598,10 +604,12 @@ namespace Infinigame.Tests
             game.Jump(0);
             Oracle.Voice = 1;
             yield return null;
-            StringAssert.Contains("You are alive", batch, "Prepare the rescue with the waking line before starting the clock");
+            StringAssert.Contains("You are alive", game.Hermit.Line);
+            StringAssert.Contains("Punch up", game.Hermit.Line);
+            StringAssert.Contains("I am your recovery robot", batch);
             yield return Press(new Controls { fire = true });
             Assert.AreEqual(1, game.Dug);
-            result.SetResult("```json\n" + batch.Replace("You are not dead.", "Your signal holds.").Replace("You are alive.", "There you are.") + "\n```");
+            result.SetResult("```json\n" + batch.Replace("You are alive.", "Your signal holds.").Replace("I am your recovery robot.", "There you are.") + "\n```");
             yield return Until(() => game.Prepared("wake"));
             StringAssert.Contains("Your signal holds.", game.Wording("wake"));
             game.Advance();

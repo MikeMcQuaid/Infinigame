@@ -261,7 +261,7 @@ namespace Infinigame
 
         // Blows a crater of this size in the ground at a point given in the body's own frame, and
         // takes whatever grew there with it.
-        public void Dig(float3 point, float size) => Remake(body => body.Dig(point, size, Time.time));
+        public bool Dig(float3 point, float size) => Remake(body => body.Dig(point, size, Time.time));
 
         // Levels a pad of this radius to land on, at the height the ground has at a point given in
         // the body's own frame.
@@ -270,11 +270,11 @@ namespace Infinigame
         public void Level(float3 point, float size) => Remake(body => body.Level(point, size));
 
         // Lets a blast change the ground, then rebuilds the patches it shows on and clears what grew there.
-        void Remake(Action<BodyDescriptor> blast)
+        bool Remake(Action<BodyDescriptor> blast)
         {
             var before = Descriptor.blasts;
             blast(Descriptor);
-            if (Descriptor.blasts == before) return;
+            if (Descriptor.blasts == before) return false;
             var after = Descriptor.blasts;
             if (before.Length == after.Length)
             {
@@ -283,6 +283,7 @@ namespace Infinigame
                 RefreshGround(before[removed], false);
             }
             RefreshGround(after[^1], true);
+            return true;
         }
 
         void RefreshGround(Blast left, bool damage)

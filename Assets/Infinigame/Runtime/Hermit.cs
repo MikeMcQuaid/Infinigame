@@ -175,10 +175,10 @@ namespace Infinigame
         }
 
         // Something he says without being asked, from the seat beside the pilot.
-        public void Remark(string words)
+        public void Remark(string words, bool brief = false)
         {
             if (!game.Player.Has(Gear.Suit) && !game.Buried || Talking) return;
-            game.Speech.Say(words, caption: game.Subtitles, start: () =>
+            game.Speech.Say(words, caption: game.Subtitles, brief: brief, start: () =>
             {
                 unasked = true;
                 Source = "COMPANION GUIDANCE";

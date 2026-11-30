@@ -64,8 +64,9 @@ namespace Infinigame
         Text place, readout, promptText, promptKey, bannerTitle, bannerSub, cardHead, cardTitle, cardBody, cardFoot, briefHead, briefTitle, briefTask, briefRows, briefWords, askText, captionText;
         Text speaker, line, draft, talkKeys, menuTitle, menuSub, menuNote, menuKeys, stats, runText, newsText;
         Text[] menuItems;
+        readonly Text[] achievementCounts = new Text[Achievements.Catalogue.Length];
         Text lesson, cheatGlyph, dogLink;
-        Image pageBackground, attributePlate, pointerFocus;
+        Image pageBackground, attributePlate, collectionPlate, pointerFocus;
         RectTransform menuContent;
         readonly List<(Text label, Text action, Image divider, string key)> helpKeys = new List<(Text, Text, Image, string)>();
         Image reticle, menuBar, flash, murk, beacon, askMark;
@@ -173,12 +174,12 @@ namespace Infinigame
             Stretch(pageBackground); pageBackground.enabled = false;
             mapBar = Group(root, top, new Vector2(0, -70), new Vector2(1300, 66));
             Stretch(Fill(mapBar.transform, centre, Vector2.zero, Vector2.zero, Plate, Panel));
-            string[] mapActions = { "MAP", "SUMMARY", "SUIT ATTRIBUTES", "CLOSE ×", "FLEET ORDERS  ›", "BUILD", "SET AUTOPILOT", "CONTROLS", "CALL ROBODOG", "MAIN MENU" };
+            string[] mapActions = { "MAP", "SUMMARY", "SUIT ATTRIBUTES", "CLOSE ×", "FLEET ORDERS  ›", "BUILD", "SET AUTOPILOT", "CONTROLS", "CALL ROBODOG", "MAIN MENU", "ACHIEVEMENTS  ›" };
             mapButtons = new Text[mapActions.Length];
             for (int i = 0; i < mapActions.Length; i++)
             {
                 var position = i < 3 ? new Vector2(-545 + i * 215, 0) : i == 7 ? new Vector2(110, 0)
-                    : i == 9 ? new Vector2(335, 0) : i == 3 ? new Vector2(540, 0) : new Vector2(-465 + (i == 8 ? 3 : i - 4) * 310, -805);
+                    : i == 10 ? new Vector2(0, -735) : i == 9 ? new Vector2(335, 0) : i == 3 ? new Vector2(540, 0) : new Vector2(-465 + (i == 8 ? 3 : i - 4) * 310, -805);
                 mapButtons[i] = Label(mapBar.transform, centre, position, new Vector2(i == 3 ? 150 : i < 3 || i == 7 || i == 9 ? 208 : 285, 58), 22, TextAnchor.MiddleCenter, Ink, mapActions[i]);
             }
             attributePlate = Fill(mapBar.transform, top, new Vector2(0, -110), new Vector2(1050, 520), new Color(0.025f, 0.045f, 0.065f, 1), Panel);
@@ -301,13 +302,17 @@ namespace Infinigame
             // light is blended as light, not as the eye sees it, so this leaves the world behind at about half its brightness
             Stretch(Fill(menu.transform, centre, Vector2.zero, Vector2.zero, Shade));
             menuContent = Rect(menu.transform, centre, Vector2.zero, new Vector2(1500, 960));
+            collectionPlate = Fill(menuContent, centre, Vector2.zero, new Vector2(1370, 920), new Color(0.025f, 0.04f, 0.06f, 0.99f));
             menuTitle = Label(menuContent, centre, new Vector2(0f, 250f), new Vector2(1600f, 90f), 62, TextAnchor.MiddleCenter, Ink);
             menuSub = Label(menuContent, centre, new Vector2(0f, 178f), new Vector2(1600f, 26f), 16, TextAnchor.MiddleCenter, Dim);
             menuNote = Label(menuContent, centre, new Vector2(0f, 124f), new Vector2(1600f, 68f), 16, TextAnchor.MiddleCenter, Dim);
             menuBar = Fill(menuContent, centre, Vector2.zero, new Vector2(3f, 30f), Accent);
-            menuItems = new Text[16];
+            menuItems = new Text[Mathf.Max(16, Achievements.Catalogue.Length + 1)];
             for (int i = 0; i < menuItems.Length; i++)
                 menuItems[i] = Label(menuContent, centre, new Vector2(0f, 64f - 60f * i), new Vector2(900f, 50f), 30, TextAnchor.MiddleCenter, Ink);
+            for (int i = 0; i < achievementCounts.Length; i++)
+                if (Achievements.Catalogue[i].target > 1)
+                    achievementCounts[i] = Label(menuItems[i].transform, new Vector2(1, 0.5f), Vector2.zero, new Vector2(96, 46), 27, TextAnchor.MiddleRight, Dim);
             menuKeys = Label(menuContent, bottom, new Vector2(0f, 64f), new Vector2(1200f, 18f), 12, TextAnchor.LowerCenter, Dim);
 
             foreach (var group in new[] { prompt, banner, card, talk, menu, controls, news, chart, brief, asking, caption, mapBar, weaponCard }) group.alpha = 0f;
@@ -783,8 +788,19 @@ namespace Infinigame
                 bool paged = !game.Dead && !game.Confirming, voice = game.Standing != null && paged;
                 bool settings = game.Page == Game.Settings && paged, cheats = game.Page == Game.Cheats && paged;
                 string mission = game.Stage >= Campaign.Won ? "THE SYSTEM IS FREE" : game.Mission.name.ToUpperInvariant();
+                bool collection = paged && game.Page == Game.CollectionPage;
+                collectionPlate.enabled = collection;
+                menuSub.fontSize = collection ? 26 : 16;
+                menuSub.color = collection ? Accent : Dim;
+                menuNote.fontSize = collection ? 22 : 16;
+                menuNote.color = collection ? Ink : Dim;
+                menuNote.rectTransform.sizeDelta = new Vector2(collection ? 1280 : 1600, 68);
+                menuTitle.rectTransform.anchoredPosition = new Vector2(0, collection ? 365 : 250);
+                menuSub.rectTransform.anchoredPosition = new Vector2(0, collection ? 303 : 178);
+                menuNote.rectTransform.anchoredPosition = new Vector2(0, collection ? 252 : 124);
                 menuTitle.text = game.Dead ? Spaced(player.flying ? "Ship lost" : "You died") : game.Confirming ? game.Confirmation : Spaced(game.Page ?? "Infinigame");
                 menuSub.text = game.Levelling ? $"LEVEL {game.Progression.level + 1} · SELECT AN ATTRIBUTE, THEN CONFIRM" : game.Dead ? game.Epitaph.ToUpperInvariant() : game.Confirming ? "Choose Confirm to proceed or Cancel to return."
+                    : collection ? game.AchievementTotal
                     : cheats ? $"THE MISSION IN HAND IS {mission}"
                     : voice ? game.Standing
                     : game.Page == Game.Writers ? "EXPEDITION DIALOGUE AND GUIDANCE"
@@ -793,30 +809,38 @@ namespace Infinigame
                     : game.Title ? "CHOOSE A SLOT TO PLAY   ·   EACH KEEPS A GAME AND A JOURNAL OF ITS OWN"
                     : $"THE {worlds[0].name.ToUpperInvariant()} SYSTEM   ·   {mission}   ·   DEPTH {game.Depth}   ·   {game.Journal.Count} JOURNAL ENTRIES";
                 menuNote.text = game.Dead ? game.Tally : paged ? game.Hint : "";
-                menuKeys.text = game.Levelling ? DeviceControls.Key("UP / DOWN · RETURN CHOOSES", "STICK / D-PAD · A CHOOSES", "TAP TO CHOOSE", "EITHER TRIGGER CHOOSES") : game.Dead ? DeviceControls.Key("RETURN", "A", "TAP", "TRIGGER") + " · TRY AGAIN" : DeviceControls.Key("UP / DOWN · RETURN CHOOSES · ESC BACK", "STICK / D-PAD · A CHOOSES · B BACK", "TAP TO CHOOSE", "EITHER STICK SELECTS · EITHER TRIGGER CHOOSES · RIGHT B BACK");
+                menuKeys.text = collection ? DeviceControls.Key("ARROW KEYS SELECT · ESC BACK", "STICK / D-PAD SELECTS · B BACK", "TAP AN ACHIEVEMENT FOR DETAILS", "EITHER STICK SELECTS · RIGHT B BACK") : game.Levelling ? DeviceControls.Key("UP / DOWN · RETURN CHOOSES", "STICK / D-PAD · A CHOOSES", "TAP TO CHOOSE", "EITHER TRIGGER CHOOSES") : game.Dead ? DeviceControls.Key("RETURN", "A", "TAP", "TRIGGER") + " · TRY AGAIN" : DeviceControls.Key("UP / DOWN · RETURN CHOOSES · ESC BACK", "STICK / D-PAD · A CHOOSES · B BACK", "TAP TO CHOOSE", "EITHER STICK SELECTS · EITHER TRIGGER CHOOSES · RIGHT B BACK");
                 var safe = ScreenPanel.rect.size;
                 if (!DeviceControls.VR) safe = Vector2.Scale(safe, new Vector2(Screen.safeArea.width / Mathf.Max(1, Screen.width), Screen.safeArea.height / Mathf.Max(1, Screen.height)));
                 menuContent.localScale = Vector3.one * Mathf.Min(1, safe.x / 1500f, safe.y / 960f);
                 if (!DeviceControls.VR) menuContent.anchoredPosition = (Screen.safeArea.center - new Vector2(Screen.width, Screen.height) / 2) / canvas.scaleFactor;
-                int rows = game.Page != "Missions" && items.Length > 9 ? (items.Length + 1) / 2 : items.Length;
-                float spacing = Mathf.Min(60, 440f / Mathf.Max(1, rows - 1));
+                int rows = collection ? Game.AchievementRowsPerColumn : game.Page != "Missions" && items.Length > 9 ? (items.Length + 1) / 2 : items.Length;
+                float spacing = collection ? 48 : Mathf.Min(60, 440f / Mathf.Max(1, rows - 1));
                 for (int i = 0; i < menuItems.Length; i++)
                 {
                     menuItems[i].gameObject.SetActive(i < items.Length);
                     if (i >= items.Length) continue;
                     float x = rows == items.Length ? 0 : i < rows ? -280 : 280;
-                    menuItems[i].rectTransform.anchoredPosition = new Vector2(x, 64 - spacing * (i % rows));
+                    bool achievement = collection && i < Achievements.Catalogue.Length;
+                    if (collection) x = achievement ? (i < rows ? -305 : 305) : 0;
+                    menuItems[i].alignment = achievement ? TextAnchor.MiddleLeft : TextAnchor.MiddleCenter;
+                    menuItems[i].rectTransform.anchoredPosition = new Vector2(x, collection && !achievement ? -355 : (collection ? 178 : 64) - spacing * (i % rows));
                     menuItems[i].horizontalOverflow = game.Page == "Missions" ? HorizontalWrapMode.Overflow : HorizontalWrapMode.Wrap;
                     menuItems[i].resizeTextForBestFit = true;
                     menuItems[i].resizeTextMinSize = 16;
-                    menuItems[i].resizeTextMaxSize = 30;
-                    menuItems[i].rectTransform.sizeDelta = new Vector2(x == 0 ? 1100 : 530, Mathf.Min(50, spacing - 2));
-                    bool submenu = items[i] == Game.Settings || items[i] == Game.Writers || items[i] == Game.Cheats || items[i] == "Controls" || items[i] == "Choose mission" || items[i] == "Expedition map" || items[i] == Game.HandAlignment || items[i] == Game.WristAlignment || game.Page == Game.Writers && items[i] != "Back" && items[i] != "Sign out";
+                    menuItems[i].resizeTextMaxSize = achievement ? 27 : 30;
+                    menuItems[i].rectTransform.sizeDelta = new Vector2(achievement ? 560 : x == 0 ? 1100 : 530, Mathf.Min(50, spacing - 2));
+                    bool submenu = items[i] == Game.CollectionPage || items[i] == Game.Settings || items[i] == Game.Writers || items[i] == Game.Cheats || items[i] == "Controls" || items[i] == "Choose mission" || items[i] == "Expedition map" || items[i] == Game.HandAlignment || items[i] == Game.WristAlignment || game.Page == Game.Writers && items[i] != "Back" && items[i] != "Sign out";
                     menuItems[i].text = items[i] + (submenu ? "   ›" : "");
-                    menuItems[i].color = items[i] == Game.Writers ? Accent : i == game.Selected ? Ink : Dim;
+                    menuItems[i].color = i == game.Selected && collection ? Ink : items[i] == Game.Writers || achievement && items[i].StartsWith("✓") ? Accent : i == game.Selected ? Ink : Dim;
+                    if (i < achievementCounts.Length && achievementCounts[i] != null)
+                    {
+                        achievementCounts[i].text = achievement ? game.AchievementProgress(i) : "";
+                        achievementCounts[i].color = menuItems[i].color;
+                    }
                 }
                 var chosen = menuItems[math.min(game.Selected, items.Length - 1)];
-                menuBar.rectTransform.anchoredPosition = chosen.rectTransform.anchoredPosition - new Vector2(chosen.preferredWidth / 2f + 22f, 0f);
+                menuBar.rectTransform.anchoredPosition = chosen.rectTransform.anchoredPosition - new Vector2((collection && game.Selected < Achievements.Catalogue.Length ? chosen.rectTransform.rect.width : chosen.preferredWidth) / 2f + 22f, 0f);
             }
             Show(menu, game.Paused || game.Dead, game.Dead ? 1.5f : 10f);
 
@@ -853,6 +877,7 @@ namespace Infinigame
             mapButtons[5].text = game.Frontier.Construction.ToUpperInvariant();
             mapButtons[5].enabled = game.MapSummary && game.FactoryUnlocked && !player.flying;
             mapButtons[6].enabled = game.MapSummary && player.Has(Gear.Ship);
+            mapButtons[10].enabled = game.MapSummary;
             mapButtons[8].enabled = game.MapSummary && game.Frontier.CanCallDogs;
             if (mapButtons[8].enabled) mapButtons[8].text = game.Escorts.pack ? "DISMISS ROBODOG" : "CALL ROBODOG";
             attributePlate.enabled = attributes.enabled = game.MapPage == 2 && !game.ShowControls;

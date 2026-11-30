@@ -1778,7 +1778,7 @@ namespace Infinigame.Tests
             yield return Choose("Quit to title");
             Assert.IsTrue(game.Title);
             Assert.IsTrue(game.Paused);
-            Assert.AreEqual(Game.Slots + 4, game.Items.Length, "three slots, language model, delete, settings and quit");
+            Assert.AreEqual(Game.Slots + 5, game.Items.Length, "three slots, language model, achievements, delete, settings and quit");
             Assert.AreEqual("SLOT 1   ·   " + Campaign.Missions[3].name.ToUpperInvariant(), game.Items[0]);
             Assert.AreEqual("SLOT 2   ·   NEW GAME", game.Items[1]);
             Assert.AreEqual(0, game.Selected, "the slot played last is the one offered");

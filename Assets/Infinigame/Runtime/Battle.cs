@@ -197,7 +197,7 @@ namespace Infinigame
             Foes.Add(foe);
         }
 
-        public float3 FriendlyFire(float3 from, float3 target, Weapon gun)
+        public float3 FriendlyFire(float3 from, float3 target, Weapon gun, bool wingmate = false)
         {
             float3 direction = math.normalizesafe(target - from);
             if (gun.sweep)
@@ -221,7 +221,7 @@ namespace Infinigame
                 if (!game.Outpost.Shield.Blocks(from, direction * (reach + 0.02f), out _)) game.Outpost.Breach(from + direction * (reach + 0.02f), gun.damage);
             }
             int first = struck.Count;
-            var end = Combat.Ray(Foes, game.System.ReferenceBody, from, direction, reach + 0.01f, gun.damage, gun.rail, game.Outpost.Shield, struck, robot: true);
+            var end = Combat.Ray(Foes, game.System.ReferenceBody, from, direction, reach + 0.01f, gun.damage, gun.rail, game.Outpost.Shield, struck, robot: true, wingmate: wingmate);
             for (int i = first; i < struck.Count; i++) { var strike = struck[i]; strike.robot = true; struck[i] = strike; }
             return end;
         }
@@ -439,7 +439,7 @@ namespace Infinigame
                     if (system.Bodies[system.Reference].TryGetComponent<Scatter>(out var growth) && growth.Strike(muzzle, muzzle + forward * reach, demolition * (weapon.beam ? frame : 1), out float3 tree)) reach = math.distance(muzzle, tree);
                     game.Corpses.Strike(muzzle, forward * reach, weapon.damage);
                     int previousHits = struck.Count;
-                    end = Combat.Ray(Foes, body, muzzle, forward, reach, weapon.damage * (weapon.beam ? frame : 1), weapon.rail, game.Outpost.Shield, struck, level: game.Challenge);
+                    end = Combat.Ray(Foes, body, muzzle, forward, reach, weapon.damage * (weapon.beam ? frame : 1), weapon.rail, game.Outpost.Shield, struck, level: game.Challenge, weapon: weapon.needs);
                     bool animal = system.Bodies[system.Reference].TryGetComponent<Creatures>(out var wildlife) && wildlife.Strike(muzzle, end - muzzle);
                     if (weapon.beam && game.Progression.ranks[0] >= 3)
                     {
@@ -448,7 +448,7 @@ namespace Infinigame
                         {
                             var foe = Foes[target];
                             if (foe.health <= 0 || foe.friendly || math.distance(end, foe.position) < foe.size + 0.2f || math.distance(end, foe.position) > 12 || !game.Outpost.Visible(end, foe.position)) continue;
-                            Combat.Ray(Foes, body, end, math.normalizesafe(foe.position - end), 12, weapon.damage * frame * 0.3f, false, game.Outpost.Shield, struck, level: game.Challenge);
+                            Combat.Ray(Foes, body, end, math.normalizesafe(foe.position - end), 12, weapon.damage * frame * 0.3f, false, game.Outpost.Shield, struck, level: game.Challenge, weapon: weapon.needs);
                             game.Effects.Crackle(foe.position); chained++;
                         }
                     }
@@ -464,7 +464,7 @@ namespace Infinigame
                             float3 second = player.ship.position + math.rotate(player.ship.rotation, new float3(-port.x, port.y, port.z));
                             float3 otherDirection = DeviceControls.VR && (weapon.rail || weapon.beam && math.any(aimedAt != 0)) ? math.normalizesafe(aimedAt - second, forward) : forward;
                             float otherReach = WallRange(second, otherDirection, weapon.rail ? 2000 : 3000);
-                            float3 other = Combat.Ray(Foes, body, second, otherDirection, otherReach, weapon.damage * (weapon.beam ? frame : 1), weapon.rail, game.Outpost.Shield, struck, level: game.Challenge);
+                            float3 other = Combat.Ray(Foes, body, second, otherDirection, otherReach, weapon.damage * (weapon.beam ? frame : 1), weapon.rail, game.Outpost.Shield, struck, level: game.Challenge, weapon: weapon.needs);
                             railTwin.enabled = true; railTwin.SetPosition(0, second - system.Anchor); railTwin.SetPosition(1, other - system.Anchor);
                         }
                     }
@@ -482,6 +482,7 @@ namespace Infinigame
                         {
                             if (struck.Count > previousHits && struck[previousHits].foe >= 0 && !struck[previousHits].ground)
                             {
+                                if (player.energy < player.MaxEnergy || player.health < player.MaxHealth) game.Feats?.Add(Feat.PercussiveMaintenance);
                                 player.energy = math.min(player.MaxEnergy, player.energy + 22);
                                 player.health = math.min(player.MaxHealth, player.health + 8);
                             }
@@ -495,7 +496,7 @@ namespace Infinigame
                             var foe = Foes[i];
                             if (!foe.friendly && math.distance(foe.position, end) < foe.size + 1) { foe.velocity += forward * (player.Powered ? 45 : 8); Foes[i] = foe; }
                         }
-                        if (math.length(end) < body.GroundRadius(math.normalizesafe(end)) + 1) game.Dig(end, player.Powered ? 3 : 1.4f);
+                        if (math.length(end) < body.GroundRadius(math.normalizesafe(end)) + 1) game.Dig(end, player.Powered ? 3 : 1.4f, true);
                     }
                     else
                     {
@@ -687,7 +688,7 @@ namespace Infinigame
                     bool clear = game.Outpost.Visible(bolt.position, bolt.position + bolt.velocity * dt) && !game.Outpost.Shield.Blocks(bolt.position, bolt.velocity * dt, out _);
                     if (clear && system.Bodies[system.Reference].TryGetComponent<Creatures>(out var animals) && animals.Strike(bolt.position, bolt.velocity * dt)) { Bolts.RemoveAt(i); continue; }
                     if (clear && system.Bodies[system.Reference].TryGetComponent<Scatter>(out var trees) && trees.Strike(bolt.position, bolt.position + bolt.velocity * dt, bolt.damage, out float3 wood))
-                    { game.Dig(wood, math.max(0.5f, bolt.blast)); game.Effects.Hit(wood, up, 1); Bolts.RemoveAt(i); continue; }
+                    { game.Dig(wood, math.max(0.5f, bolt.blast), !bolt.hostile && !bolt.robot && bolt.weapon.HasValue); game.Effects.Hit(wood, up, 1); Bolts.RemoveAt(i); continue; }
                     if (game.Outpost.Visible(bolt.position, bolt.position + bolt.velocity * dt)) continue;
                     float near = 0, far = dt;
                     for (int j = 0; j < 12; j++)
@@ -756,7 +757,7 @@ namespace Infinigame
                 if (strike.level) game.Level(strike.at);
                 else if (strike.blast >= 1.2f || Time.time >= nextCarve)
                 {
-                    game.Dig(strike.at, math.max(flying && weapon.beam ? 4.5f : 1.4f, hole));
+                    game.Dig(strike.at, math.max(flying && weapon.beam ? 4.5f : 1.4f, hole), strike.weapon.HasValue);
                     if (strike.blast < 1.2f) nextCarve = Time.time + 0.12f;
                 }
             }
@@ -779,6 +780,7 @@ namespace Infinigame
                     if (credited && weapon.rail) { player.health = math.min(player.MaxHealth, player.health + 8); player.hull = math.min(player.MaxHull, player.hull + 8); }
                     if (foe.kind == FoeKind.Sentry && !foe.stationary) game.Sounds.Encounter(EncounterCue.Collapse, foe.position);
                     else game.Sounds.Boom(math.saturate(1f - away / 2500f), foe.kind != FoeKind.Drone);
+                    if (!foe.friendly) game.Feats?.Kill(foe.finishingWeapon, foe.kind == FoeKind.Raider && !foe.stationary, foe.hitByPilot && foe.wingmateKill);
                     game.Award(foe.kind, credited);
                 }
                 else if (foe.outerGuard || foe.guardian || foe.kind == FoeKind.Mind || foe.kind == FoeKind.Sentry || (foe.kind == FoeKind.Base ? there : !(foe.kind == FoeKind.Raider ? away > 6000f || (ashore > 25f && !player.Has(Gear.BackMissiles)) : away > 350f))) continue;

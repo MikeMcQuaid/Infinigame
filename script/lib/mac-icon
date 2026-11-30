@@ -19,7 +19,52 @@ for points in 16 32 128 256 512; do
     fi
   done
 done
+appiconset="$scratch/AppIcons.xcassets/PlayerIcon.appiconset"
+mkdir -p "$appiconset" "$scratch/compiled"
+cp "$iconset/"*.png "$appiconset/"
+python3 - "$appiconset" <<'ICONS'
+import json, sys
+from pathlib import Path
+
+folder = Path(sys.argv[1])
+images = []
+for image in sorted(folder.glob('*.png')):
+    size, _, scale = image.stem.removeprefix('icon_').partition('@')
+    images.append(dict(idiom='mac', size=size, scale=scale or '1x', filename=image.name))
+(folder / 'Contents.json').write_text(json.dumps(dict(images=images, info=dict(version=1, author='xcode'))))
+ICONS
+xcrun actool --compile "$scratch/compiled" --platform macosx --target-device mac \
+  --minimum-deployment-target 11.0 --app-icon PlayerIcon --output-partial-info-plist "$scratch/icon.plist" \
+  "$scratch/AppIcons.xcassets" >/dev/null
+cp "$scratch/compiled/Assets.car" "$1/Resources/"
+plutil -replace CFBundleIconName -string PlayerIcon "$1/Info.plist"
 iconutil -c icns "$iconset" -o "$scratch/PlayerIcon.icns"
 cp "$scratch/PlayerIcon.icns" "$1/Resources/PlayerIcon.icns"
 plutil -replace CFBundleIconFile -string PlayerIcon.icns "$1/Info.plist"
 mv -f "$scratch/PlayerIcon.icns" Build/mac-player-icon.icns
+# Unity lists each Mac Xcode resource individually. Give the catalogue the same target as the Finder icon.
+if [[ -n "${2:-}" ]]; then
+  python3 - "$2" <<'PROJECT'
+import plistlib, subprocess, sys, uuid
+from pathlib import Path
+
+project = Path(sys.argv[1])
+data = plistlib.loads(subprocess.check_output(['plutil', '-convert', 'xml1', '-o', '-', project]))
+objects = data['objects']
+icon = next(key for key, obj in objects.items() if obj.get('name') == 'PlayerIcon.icns')
+icon_build = next(key for key, obj in objects.items() if obj.get('fileRef') == icon)
+for old, field in ((icon, 'children'), (icon_build, 'files')):
+    new = uuid.uuid5(uuid.NAMESPACE_URL, old + '/Assets.car').hex[:24].upper()
+    if old == icon:
+        reference = new
+        obj = objects[icon]
+        objects[new] = dict(obj, name='Assets.car', path=str(Path(obj['path']).with_name('Assets.car')), lastKnownFileType='file')
+    else:
+        objects[new] = dict(objects[old], fileRef=reference)
+    for obj in objects.values():
+        members = obj.get(field, [])
+        if old in members and new not in members:
+            members.append(new)
+project.write_bytes(plistlib.dumps(data, sort_keys=False))
+PROJECT
+fi

@@ -10,6 +10,7 @@ using UnityEngine.TestTools;
 
 namespace Infinigame.Tests
 {
+    [Category("PlatformServices")]
     public class CloudSaveTests
     {
         const string Phone = "{\"version\":5,\"seed\":21,\"stage\":1,\"depth\":1}";
@@ -135,7 +136,7 @@ namespace Infinigame.Tests
 
     public partial class PlayTests
     {
-        [UnityTest] public IEnumerator CloudSaveChoiceReloadsTheSelectedExpedition()
+        [UnityTest, Category("PlatformServices")] public IEnumerator CloudSaveChoiceReloadsTheSelectedExpedition()
         {
             string scratch = Path.Combine(Application.temporaryCachePath, Guid.NewGuid().ToString());
             Directory.CreateDirectory(scratch);
