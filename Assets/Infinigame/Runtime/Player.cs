@@ -13,7 +13,8 @@ namespace Infinigame
     // hull where the state says.
     public class Player : MonoBehaviour
     {
-        const float BoardingRange = 8f, MaxTurnRate = 2.5f, RollRate = 1.8f;
+        public const float BoardingRange = 8f;
+        const float MaxTurnRate = 2.5f, RollRate = 1.8f;
         // What a suit or a hull can take before anything has been won to strengthen it, and how
         // high a ship can climb before it has the drive to leave the air.
         public const float Full = 100f, Ceiling = 250f;
@@ -60,6 +61,7 @@ namespace Infinigame
         Vector3 feetForward;
         bool chase, submerged, recall, detected;
         float standing = 1, lastPunch = -1;
+        public MachineMotion BodyMotion => motion;
         public int PunchHand { get; private set; }
         public void Punch(int hand)
         {
@@ -849,7 +851,7 @@ namespace Infinigame
 
         void Interact()
         {
-            if (!flying && NearShip) { if (captive) { game.Feats?.Record(Feat.CatchARide); game.Advance(); } recall = false; (flying, riding) = (true, false); }
+            if (!flying && NearShip) { if (captive) { game.PartyObjective(Feat.CatchARide); game.Advance(); } recall = false; (flying, riding) = (true, false); }
             else if (flying && ship.landed)
             {
                 float3 forward = math.rotate(ship.rotation, new float3(0, 0, 1));

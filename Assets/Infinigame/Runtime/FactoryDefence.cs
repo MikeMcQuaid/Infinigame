@@ -23,7 +23,7 @@ namespace Infinigame
         }
         void Update()
         {
-            if (mount == null || !game.Ready || world != game.System.Reference) return;
+            if (mount == null || game.Visiting || !game.Ready || world != game.System.Reference) return;
             beam.enabled = Time.time < glow;
             if (Time.deltaTime <= 0) return;
             float3 from = (float3)mount.TransformPoint(new Vector3(0, 2.6f, 2.8f)) + game.System.Anchor;

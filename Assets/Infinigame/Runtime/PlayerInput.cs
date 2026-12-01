@@ -14,7 +14,7 @@ namespace Infinigame
         public int select, cycle;
         public bool systemView, fire, automaticFire, interfaceActive; // systemView toggles, fire is held
         // For menus and for talking: step up or down a list, point and click, and what was typed this frame.
-        public bool up, down, click, erase;
+        public bool up, down, click, erase, selectAll;
         public int menuAcross;
         public Vector2 pointer, mapDrag;
         public float mapPinch;

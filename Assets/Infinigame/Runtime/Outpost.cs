@@ -69,7 +69,7 @@ namespace Infinigame
         public Interior Rooms { get; private set; }
         public int GeometryVersion { get; private set; }
         public bool Open { get; private set; }
-        public Shield Shield => new Shield { centre = game.Stage == Campaign.Citadel && Rooms != null ? Core : Position, radius = game.Stage == Campaign.Citadel ? 22 : 45, active = World == game.System.Reference && !Recovered && (game.Stage == Campaign.Citadel ? !Fallen && (Left > 1 || game.Battle.Foes.Any(foe => foe.stationary && foe.health > 0)) : stage >= Campaign.Tower && stage < Campaign.Citadel) };
+        public Shield Shield => new Shield { centre = game.Stage == Campaign.Citadel && Rooms != null ? Core : Position, radius = game.Stage == Campaign.Citadel ? 22 : 45, active = World == game.CombatWorld && !Recovered && (game.Stage == Campaign.Citadel ? !Fallen && (Left > 1 || game.Battle.Foes.Any(foe => foe.stationary && foe.health > 0)) : stage >= Campaign.Tower && stage < Campaign.Citadel) };
         public bool LandingLocked => World == game.System.Reference && stage >= Campaign.Tower && stage < Campaign.Citadel && !Recovered && (!spawned || OuterLeft > 0);
 
         public bool Conceals(float3 observer, float3 contact)
@@ -111,9 +111,9 @@ namespace Infinigame
         public float3 Local(float3 point) => math.rotate(math.inverse(rotation), point - Position);
         public float3 Place(float3 point) => Position + math.rotate(rotation, point);
 
-        public void Settle()
+        public void Settle(bool rebuild = false)
         {
-            if (system != game.System.Descriptor)
+            if (rebuild || system != game.System.Descriptor)
             {
                 if (fort != null) Destroy(fort.gameObject);
                 foreach (var site in kept) if (site.root != null) Destroy(site.root.gameObject);
@@ -352,20 +352,20 @@ namespace Infinigame
                 if (saved == null) { saved = new Ruin { stage = mission }; game.Ruins.Add(saved); }
                 saved.broken = Enumerable.Range(0, rooms.walls.Length).Where(i => rooms.walls[i].broken && rooms.walls[i].section == 0).ToList();
                 foreach (int i in saved.broken) parts[i].gameObject.SetActive(false);
-                game.Effects.Hit(point, math.normalizesafe(point), 2, float3.zero);
+                if (game.CombatWorld == game.System.Reference) game.Effects.Hit(point, math.normalizesafe(point), 2, float3.zero);
                 game.Write();
             }
-            if (fort != null && Rooms != null && World == game.System.Reference)
+            if (fort != null && Rooms != null && World == game.CombatWorld)
             {
                 Hit(Rooms, Local(point), stage, walls);
                 Open |= Rooms.walls.Any(wall => wall.door && wall.broken);
             }
             foreach (var site in kept)
-                if (site.world == game.System.Reference) Hit(site.rooms, math.rotate(math.inverse(site.rotation), point - site.position), site.stage, site.walls);
+                if (site.world == game.CombatWorld) Hit(site.rooms, math.rotate(math.inverse(site.rotation), point - site.position), site.stage, site.walls);
         }
         public bool PunchWall(float3 from, float3 to, float damage)
         {
-            if (Rooms == null || World != game.System.Reference || !Rooms.FistContact(Local(from), Local(to), out float3 point)) return false;
+            if (Rooms == null || World != game.CombatWorld || !Rooms.FistContact(Local(from), Local(to), out float3 point)) return false;
             Breach(Place(point), damage);
             return true;
         }
@@ -373,11 +373,11 @@ namespace Infinigame
         public float3 Resolve(float3 from, float3 to, float radius, out bool hit, bool stepUp = true)
         {
             hit = false;
-            if (fort != null && Rooms != null && World == game.System.Reference)
+            if (fort != null && Rooms != null && World == game.CombatWorld)
                 to = Place(Rooms.Move(Local(from), math.rotate(math.inverse(rotation), to - from), radius, 1, Open, out hit, stepUp && radius < 2 ? 0.4f : 0));
             foreach (var site in kept)
             {
-                if (site.world != game.System.Reference) continue;
+                if (site.world != game.CombatWorld) continue;
                 var turn = math.inverse(site.rotation);
                 float3 moved = site.rooms.Move(math.rotate(turn, from - site.position), math.rotate(turn, to - from), radius, 1, true, out bool blocked, stepUp && radius < 2 ? 0.4f : 0);
                 to = site.position + math.rotate(site.rotation, moved);
@@ -387,9 +387,9 @@ namespace Infinigame
         }
         public bool Visible(float3 from, float3 to)
         {
-            if (fort != null && Rooms != null && World == game.System.Reference && !Rooms.Visible(Local(from), Local(to), Open)) return false;
+            if (fort != null && Rooms != null && World == game.CombatWorld && !Rooms.Visible(Local(from), Local(to), Open)) return false;
             foreach (var site in kept)
-                if (site.world == game.System.Reference && !site.rooms.Visible(math.rotate(math.inverse(site.rotation), from - site.position), math.rotate(math.inverse(site.rotation), to - site.position), true)) return false;
+                if (site.world == game.CombatWorld && !site.rooms.Visible(math.rotate(math.inverse(site.rotation), from - site.position), math.rotate(math.inverse(site.rotation), to - site.position), true)) return false;
             return true;
         }
         void Update()
@@ -404,6 +404,7 @@ namespace Infinigame
         }
         public void ArmDemolition()
         {
+            if (game.Visiting) { game.RequestDemolition(); return; }
             if (World < 0 || Recovered || stage == Campaign.Citadel) return;
             var ruin = game.Ruins.FirstOrDefault(item => item.stage == stage);
             if (ruin == null) { ruin = new Ruin { stage = stage }; game.Ruins.Add(ruin); }
@@ -416,7 +417,7 @@ namespace Infinigame
         // Search across the finished passage and along it when a bend blocks the preferred spot.
         float3 BroodSite(float x, float z, bool mind)
         {
-            var body = game.System.ReferenceBody;
+            var body = game.System.Descriptor.bodies[World];
             float radius = mind ? 2f : 1.2f;
             float3 best = float3.zero;
             float bestGap = float.NegativeInfinity;
@@ -488,7 +489,7 @@ namespace Infinigame
                 }
                 if (site.stage == Campaign.FirstBurrow && !game.Player.Dead && (site.world != game.System.Reference
                     || !new Burrow { origin = site.position, rotation = site.rotation }.Contains(game.Player.Position)))
-                    game.Feats?.Record(Feat.LastOneOut);
+                    game.PartyObjective(Feat.LastOneOut);
                 if (site.stage == game.Stage)
                     game.Hermit.Remark(AwaitingShipyard ? FactoryOrder : RegionalFactory != null ? game.Wording("factoryDelivery") : FactoryOrder + ". " + game.Wording("deliveryAfterBuild"));
                 game.Write();
@@ -520,18 +521,23 @@ namespace Infinigame
                 }
                 return;
             }
+            if (game.Visiting) return;
+            if (game.Stage == Campaign.Citadel && Fallen && Escape > 0 && (World == game.System.Reference || game.InParty))
+            {
+                Escape = math.max(0, Escape - Time.deltaTime);
+                if (Escape == 0) game.CitadelCollapse();
+            }
             if (World != game.System.Reference) return;
             if (Fallen)
             {
                 crate.gameObject.SetActive(stage != Campaign.Citadel);
                 if (game.Stage == Campaign.Citadel)
                 {
-                    Escape -= Time.deltaTime;
                     if (CountdownBeat(Escape)) game.Sounds.Countdown();
                     if (Local(game.Player.Position).z <= -329 || Rooms.walls[Rooms.escapeWall].broken && Local(game.Player.Position).z > 900)
                     {
                         game.Effects.Explode(Position, float3.zero, 200);
-                        game.Feats?.Record(Feat.EmergencyExit);
+                        game.PartyObjective(Feat.EmergencyExit);
                         game.Advance();
                     }
                     else if (Escape <= 0) game.Player.Hurt(10000, "Caught inside the collapsing citadel");
@@ -539,13 +545,20 @@ namespace Infinigame
                 return;
             }
             if (spawned && World == game.System.Reference && stage == Campaign.Tower && !game.Player.flying && !LandingLocked && math.distancesq(game.Player.Position, Position) < Shield.radius * Shield.radius)
-                game.Feats?.Record(Feat.ThroughTheShield);
+                game.PartyObjective(Feat.ThroughTheShield);
             if (spawned && !explainedShield && stage >= Campaign.Tower && stage < Campaign.Citadel && OuterLeft == 0)
             {
                 explainedShield = true;
                 game.Hermit.Remark(game.Wording("land"));
                 game.Notify("LAND OUTSIDE THE FIELD · ENTER ON FOOT");
             }
+            UpdateDefences();
+            SpawnGuards();
+        }
+
+        public void UpdateDefences()
+        {
+            if (Rooms == null || Fallen) return;
             for (int i = 0; i < game.Battle.Foes.Count; i++)
             {
                 var foe = game.Battle.Foes[i];
@@ -554,7 +567,7 @@ namespace Infinigame
                     if (stage != Campaign.Citadel)
                     {
                         float3 up = math.normalizesafe(foe.position);
-                        foe.position = up * (game.System.ReferenceBody.GroundRadius(up) + 1.5f);
+                        foe.position = up * (game.System.Descriptor.bodies[World].GroundRadius(up) + 1.5f);
                     }
                     foe.protectedCore = stage == Campaign.Citadel ? math.distance(foe.position, Core) < 30 && Shield.active : OuterLeft > 0; game.Battle.Foes[i] = foe;
                 }
@@ -573,7 +586,11 @@ namespace Infinigame
                     if (Rooms.walls[i].broken != open) { Rooms.walls[i].broken = open; GeometryVersion++; }
                 }
             }
-            if (spawned) return;
+        }
+
+        public void SpawnGuards()
+        {
+            if (spawned || Fallen || Rooms == null || fort == null) return;
             spawned = true;
             if (waiting.Count > 0)
             {
@@ -614,7 +631,7 @@ namespace Infinigame
                     {
                         float3 wall = new float3(side * 4.85f, floor.y, floor.z + side * 1.25f);
                         float3 over = math.normalizesafe(Place(wall));
-                        wall = Local(over * game.System.ReferenceBody.GroundRadius(over));
+                        wall = Local(over * game.System.Descriptor.bodies[World].GroundRadius(over));
                         Vector3 length = wall - floor;
                         var root = Shapes.Part(fort, "Wall root", Models.Parts("Burrow root")[0], game.Battle.MindTissue, floor,
                             new Vector3(1, 1, length.magnitude / 4)).transform;
@@ -626,7 +643,7 @@ namespace Infinigame
                 {
                     float3 at = Place(new float3((i % 2 == 0 ? -1 : 1) * (18 + i * 7), i % 2 == 0 ? 100 : 1, -68));
                     float3 up = math.normalizesafe(at);
-                    var body = game.System.ReferenceBody;
+                    var body = game.System.Descriptor.bodies[World];
                     float surface = body.GroundRadius(up);
                     at = up * (i % 2 == 0 ? math.max(surface + 100, body.radius * Shapes.AirTop(body) + 15) : surface + 1);
                     game.Battle.Add(i % 2 == 0 ? FoeKind.Raider : FoeKind.Sentry, at, MotileCaste.Breacher);
@@ -637,7 +654,7 @@ namespace Infinigame
                         guard.shield = 0;
                     }
                     game.Battle.Foes[^1] = guard;
-                    if (guard.stationary) game.System.ReferenceBody.foundations.Add(new float4(guard.position, 4));
+                    if (guard.stationary) game.System.Descriptor.bodies[World].foundations.Add(new float4(guard.position, 4));
                 }
             if (stage == Campaign.Citadel) return;
             int coreIndex = game.Battle.Foes.FindIndex(foe => foe.kind == FoeKind.Mind);
@@ -653,9 +670,27 @@ namespace Infinigame
                 var sentry = game.Battle.Foes[^1]; sentry.guardian = i < minds.Length * 2; game.Battle.Foes[^1] = sentry;
             }
         }
-        public void Killed(FoeKind kind)
+        public bool GuardsPlaced => spawned;
+        public int[] BrokenWalls() => Rooms?.walls.Select((wall, index) => wall.broken ? index : -1).Where(index => index >= 0).ToArray();
+        public void ApplyParty(int left, float escape, int[] broken, bool guarded = true)
         {
-            if (kind != FoeKind.Mind || World != game.System.Reference || Fallen) return;
+            Left = left; Escape = escape; spawned = guarded;
+            if (Rooms == null || broken == null) return;
+            Open = Left == 0;
+            Rooms.coreDestroyed = Fallen && stage == Campaign.Citadel;
+            for (int i = 0; i < Rooms.walls.Length; i++)
+            {
+                bool gone = Array.IndexOf(broken, i) >= 0;
+                if (Rooms.walls[i].broken != gone) { Rooms.walls[i].broken = gone; GeometryVersion++; }
+                if (i < walls.Count && walls[i] != null) walls[i].gameObject.SetActive(!gone);
+                Open |= gone && Rooms.walls[i].door;
+            }
+            if (crate != null && !Recovered) crate.gameObject.SetActive(Fallen && stage != Campaign.Citadel);
+        }
+
+        public void Killed(FoeKind kind, int world = -1)
+        {
+            if (kind != FoeKind.Mind || World != (world < 0 ? game.System.Reference : world) || Fallen) return;
             if (--Left > 0) { game.Notify($"MIND DESTROYED · {Left} MINDS REMAIN IN {(stage == Campaign.Citadel ? "THE CITADEL" : "THIS REGION")}"); return; }
             Open = true;
             if (stage == Campaign.Citadel) Rooms.coreDestroyed = true;

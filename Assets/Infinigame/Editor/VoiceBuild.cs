@@ -26,7 +26,7 @@ namespace Infinigame.Editor
                 "-mmacosx-version-min=10.15", "-install_name", "@rpath/libInfinigameVoice.dylib",
                 "-framework", "Foundation", "-framework", "AVFoundation", "-framework", "Speech",
                 "-framework", "GameKit", "-framework", "AppKit", "-framework", "CloudKit", "-framework", "Security",
-                "Assets/Plugins/iOS/InfinigameAchievements.mm", "Assets/Plugins/iOS/InfinigameCloud.mm", "Assets/Plugins/iOS/InfinigameVoice.mm", "-o", Path.Combine(plugins, "libInfinigameVoice.dylib"));
+                "Assets/Plugins/iOS/InfinigameNearby.mm", "Assets/Plugins/iOS/InfinigameAchievements.mm", "Assets/Plugins/iOS/InfinigameCloud.mm", "Assets/Plugins/iOS/InfinigameVoice.mm", "-o", Path.Combine(plugins, "libInfinigameVoice.dylib"));
         }
         [PostProcessBuild(100)] public static void Finish(BuildTarget target, string path)
         {
@@ -52,6 +52,8 @@ namespace Infinigame.Editor
                 Run("script/build-number", info);
                 foreach (string key in new[] { "NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription" })
                     Run("/usr/bin/defaults", "write", info, key, "-string", "Speak to your robot companion using local dictation.");
+                Run("/usr/bin/defaults", "write", info, "NSLocalNetworkUsageDescription", "-string", "Find and join multiplayer games on your local network.");
+                Run("/usr/bin/defaults", "write", info, "NSBonjourServices", "-array", "_infinigame._tcp");
                 Run("/bin/chmod", "644", info);
                 if (macApp)
                 {
@@ -72,6 +74,8 @@ namespace Infinigame.Editor
                 string plistPath = Path.Combine(path, "Info.plist"); var plist = new PlistDocument(); plist.ReadFromFile(plistPath);
                 plist.root.SetString("NSMicrophoneUsageDescription", "Speak to your robot companion.");
                 plist.root.SetString("NSSpeechRecognitionUsageDescription", "Turn your voice into text locally for your robot companion.");
+                plist.root.SetString("NSLocalNetworkUsageDescription", "Find and join multiplayer games on your local network.");
+                plist.root.CreateArray("NSBonjourServices").AddString("_infinigame._tcp");
                 plist.root.SetBoolean("ITSAppUsesNonExemptEncryption", false);
                 plist.WriteToFile(plistPath);
                 Run("script/build-number", plistPath);

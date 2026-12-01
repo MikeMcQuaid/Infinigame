@@ -19,8 +19,8 @@ namespace Infinigame
         // Tests switch the ambushes off and place foes themselves.
         [NonSerialized] public bool quiet;
 
-        public readonly List<Foe> Foes = new List<Foe>();
-        public readonly List<Bolt> Bolts = new List<Bolt>();
+        public List<Foe> Foes = new List<Foe>();
+        public List<Bolt> Bolts = new List<Bolt>();
         // What is left of the raiders' base in this system. Nothing, once it has been destroyed.
         public float Base => game.Stage > Campaign.Citadel ? 0 : Foes.Where(foe => foe.kind == FoeKind.Mind).Select(foe => foe.health).DefaultIfEmpty(Combat.Health(FoeKind.Mind, game.Threat)).First();
         // When the player last fired.
@@ -162,9 +162,38 @@ namespace Infinigame
             if (ray != null) ray.enabled = false;
         }
 
+        public void StopAtWall(int i, float dt)
+        {
+            var bolt = Bolts[i];
+            if (game.Outpost.Visible(bolt.position, bolt.position + bolt.velocity * dt)) return;
+            float near = 0, far = dt;
+            for (int j = 0; j < 12; j++)
+            {
+                float mid = (near + far) * 0.5f;
+                if (game.Outpost.Visible(bolt.position, bolt.position + bolt.velocity * mid)) near = mid; else far = mid;
+            }
+            // A cannon round can cross the turret and its backing wall in the same physics step.
+            if (!bolt.hostile && bolt.homing == 0 && bolt.ejectTime <= 0 && Foes.Any(foe => !foe.friendly && foe.health > 0
+                && !(bolt.robot && foe.kind == FoeKind.Mind) && Combat.Crosses(bolt.position, bolt.velocity * near - foe.velocity * dt, foe.position, foe.size)))
+            {
+                bolt.velocity *= near / dt;
+                Bolts[i] = bolt;
+                return;
+            }
+            if (game.Outpost.Shield.Blocks(bolt.position, bolt.velocity * far, out var shieldAt)) game.WeaponImpact(Game.Impact.Shield, shieldAt);
+            else
+            {
+                float3 at = bolt.position + bolt.velocity * far;
+                game.Outpost.Breach(at, bolt.damage);
+                game.WeaponImpact(bolt.blast >= Combat.Nuclear ? Game.Impact.Nuke : Game.Impact.Hit, at, bolt.blast >= Combat.Nuclear ? math.normalizesafe(at) : -math.normalizesafe(bolt.velocity), bolt.blast >= Combat.Nuclear ? 1.6f * bolt.blast : math.max(1, bolt.blast));
+            }
+            Bolts.RemoveAt(i);
+        }
+
         // Foes and bolts are placed relative to the body the player is nearest, so they move with the player when that changes.
         public void Rebase(int from, int to)
         {
+            if (game.SwitchEncounter(from, to)) { game.Effects.Clear(); return; }
             var system = game.System;
             game.Outpost.Leave(from);
             Bolts.Clear();
@@ -186,9 +215,9 @@ namespace Infinigame
 
         public void Add(FoeKind kind, float3 position, MotileCaste caste = MotileCaste.Stalker)
         {
-            var body = game.System.ReferenceBody;
+            var body = game.System.Descriptor.bodies[game.CombatWorld];
             var foe = Combat.Spawn(kind, position, game.Player.Position - position, game.Threat, rnd.NextUInt(), 0.6f * body.radius, caste);
-            if ((game.Stage > 5 || game.Presence.played > 900) && !game.Frontier.State(game.System.Reference, game.Frontier.Region(game.System.Reference, position)).mindDead && foe.seed % 3 == 0) foe.shield = 40;
+            if ((game.Stage > 5 || game.Presence.played > 900) && !game.Frontier.State(game.CombatWorld, game.Frontier.Region(game.CombatWorld, position)).mindDead && foe.seed % 3 == 0) foe.shield = 40;
             if (kind == FoeKind.Drone || kind == FoeKind.Sentry)
             {
                 foe.emergence = 1;
@@ -225,7 +254,7 @@ namespace Infinigame
             for (int i = first; i < struck.Count; i++) { var strike = struck[i]; strike.robot = true; struck[i] = strike; }
             return end;
         }
-        float WallRange(float3 origin, float3 direction, float reach)
+        public float WallRange(float3 origin, float3 direction, float reach)
         {
             if (game.Outpost.Visible(origin, origin + direction * reach)) return reach;
             float near = 0, far = reach;
@@ -235,6 +264,40 @@ namespace Infinigame
                 if (game.Outpost.Visible(origin, origin + direction * mid)) near = mid; else far = mid;
             }
             return near;
+        }
+
+        public void StyleRay(LineRenderer line, Weapon weapon, bool flying)
+        {
+            line.sharedMaterial = weapon.rail ? railLight : beamLight;
+            line.startWidth = weapon.sweep ? 0.035f : weapon.rail ? 0.028f : flying ? 0.85f : 0.1f;
+            line.endWidth = weapon.sweep ? 0.035f : weapon.rail ? 0.012f : flying ? 1.65f : 0.1f;
+        }
+
+        readonly float3[] sweepEndsAt = new float3[6];
+        public float3[] SweepRays(float3 origin, float3 forward, float damage, bool authoritative, List<Strike> hits)
+        {
+            var terrain = game.System.Bodies[game.CombatWorld];
+            var body = game.System.Descriptor.bodies[game.CombatWorld];
+            var up = math.normalizesafe(origin);
+            for (int i = 0; i < sweepEndsAt.Length; i++)
+            {
+                float3 direction = math.rotate(quaternion.AxisAngle(up, Time.time * 2.4f), Combat.SweepDirection((sweepIndex + i) % 64, 64, up));
+                if (i % 2 == 1) direction = -direction;
+                if (i == 0) direction = math.normalizesafe(forward - up * 0.3f);
+                float reach = Combat.SweepReach;
+                for (float distance = 2; distance <= Combat.SweepReach; distance += 2)
+                    if (!game.Outpost.Visible(origin, origin + direction * distance))
+                    {
+                        reach = distance - 2;
+                        if (authoritative && !game.Outpost.Shield.Blocks(origin, direction * distance, out _)) game.Outpost.Breach(origin + direction * distance, damage);
+                        break;
+                    }
+                var end = Combat.Ray(Foes, body, origin, direction, reach, 0, false, game.Outpost.Shield, authoritative ? hits : null);
+                if (authoritative && terrain.TryGetComponent<Creatures>(out var animals)) animals.Strike(origin, end - origin);
+                sweepEndsAt[i] = end;
+            }
+            sweepIndex += sweepEndsAt.Length;
+            return sweepEndsAt;
         }
 
         // One frame of fighting, while the world is running.
@@ -380,19 +443,23 @@ namespace Infinigame
                         else forward = Combat.Turn(forward, math.normalizesafe(at - muzzle), math.radians(flying ? 12 : 10));
                     }
                 }
-                int learnedWeapon = flying ? 5 + Array.FindIndex(Combat.Guns, gun => gun.name == weapon.name) : player.Arm;
+                int firstBolt = Bolts.Count;
                 float demolition = weapon.damage;
-                if (flying || player.Powered)
+                if (!game.Visiting && (flying || player.Powered))
                 {
+                    int learnedWeapon = flying ? slot : player.Arm;
                     weapon.damage *= War.Resistance(game.Frontier.Local, learnedWeapon);
                     War.Learn(game.Frontier.Local, learnedWeapon, weapon.beam ? frame * 2 : 1);
                 }
+                float3 otherPort = default, otherHit = default;
                 if (weapon.sweep)
                 {
-                    float3 origin = player.BackpackPort;
-                    Combat.Sweep(Foes, body, origin, weapon.damage, game.Outpost.Shield, game.Outpost.Visible, struck, game.Challenge);
-                    sweepUntil = Time.time + 0.23f;
-                    for (int i = 0; i < 6; i++)
+                    muzzle = player.BackpackPort;
+                    if (game.Visiting) game.FireNearby(slot, muzzle, player.walker.forward, weapon);
+                    else Combat.Sweep(Foes, body, muzzle, weapon.damage, game.Outpost.Shield, game.Outpost.Visible, struck, game.Challenge);
+                    SweepRays(muzzle, player.walker.forward, weapon.damage, !game.Visiting, struck);
+                    sweepUntil = Time.time + 0.25f;
+                    for (int i = 0; i < sweepEndsAt.Length; i++)
                     {
                         if (sweep.Count <= i)
                         {
@@ -400,120 +467,133 @@ namespace Infinigame
                             beam.transform.SetParent(transform, false); beam.sharedMaterial = beamLight;
                             beam.startWidth = beam.endWidth = 0.035f; beam.positionCount = 2; sweep.Add(beam);
                         }
-                        float3 direction = math.rotate(quaternion.AxisAngle(up, Time.time * 2.4f), Combat.SweepDirection((sweepIndex + i) % 64, 64, up));
-                        if (i % 2 == 1) direction = -direction;
-                        if (i == 0) direction = math.normalizesafe(player.walker.forward - up * 0.3f);
-                        float reach = Combat.SweepReach;
-                        for (float distance = 2; distance <= Combat.SweepReach; distance += 2)
-                            if (!game.Outpost.Visible(origin, origin + direction * distance))
-                            {
-                                reach = distance - 2;
-                                if (!game.Outpost.Shield.Blocks(origin, direction * distance, out _)) game.Outpost.Breach(origin + direction * distance, weapon.damage);
-                                break;
-                            }
-                        float3 end = Combat.Ray(Foes, body, origin, direction, reach, 0, false, game.Outpost.Shield, struck);
-                        if (system.Bodies[system.Reference].TryGetComponent<Creatures>(out var animals)) animals.Strike(origin, end - origin);
-                        sweep[i].enabled = true; sweep[i].SetPosition(0, origin - system.Anchor); sweep[i].SetPosition(1, end - system.Anchor);
+                        sweep[i].enabled = true; sweep[i].SetPosition(0, muzzle - system.Anchor); sweep[i].SetPosition(1, sweepEndsAt[i] - system.Anchor);
                     }
                 }
-                else if (weapon.beam || weapon.rail || weapon.melee)
+                else if (game.Visiting)
                 {
-                    float reach = weapon.melee ? fists != null ? fists.punchLengths[hand] : 4.5f : weapon.rail ? 2000 : flying ? 3000 : 250;
-                    float fullReach = reach;
-                    float3 end = muzzle + forward * reach;
-                    bool grazedWall = false;
-                    if (!game.Outpost.Visible(muzzle, end))
+                    game.FireNearby(slot, muzzle, forward, weapon);
+                    if (weapon.beam || weapon.rail)
                     {
-                        float near = 0, far = reach;
-                        for (int i = 0; i < 14; i++)
-                        {
-                            float mid = (near + far) * 0.5f;
-                            if (game.Outpost.Visible(muzzle, muzzle + forward * mid)) near = mid; else far = mid;
-                        }
-                        reach = near;
-                        if (!game.Outpost.Shield.Blocks(muzzle, forward * (reach + 0.02f), out _))
-                            game.Outpost.Breach(muzzle + forward * (reach + 0.01f), demolition * (weapon.beam ? frame : 1));
-                    }
-                    else if (fists != null) grazedWall = game.Outpost.PunchWall(muzzle, end, demolition);
-                    if (game.Outpost.Shield.Blocks(muzzle, forward * reach, out var shieldStop)) reach = math.distance(muzzle, shieldStop);
-                    if (system.Bodies[system.Reference].TryGetComponent<Scatter>(out var growth) && growth.Strike(muzzle, muzzle + forward * reach, demolition * (weapon.beam ? frame : 1), out float3 tree)) reach = math.distance(muzzle, tree);
-                    game.Corpses.Strike(muzzle, forward * reach, weapon.damage);
-                    int previousHits = struck.Count;
-                    end = Combat.Ray(Foes, body, muzzle, forward, reach, weapon.damage * (weapon.beam ? frame : 1), weapon.rail, game.Outpost.Shield, struck, level: game.Challenge, weapon: weapon.needs);
-                    bool animal = system.Bodies[system.Reference].TryGetComponent<Creatures>(out var wildlife) && wildlife.Strike(muzzle, end - muzzle);
-                    if (weapon.beam && game.Progression.ranks[0] >= 3)
-                    {
-                        int chained = 0;
-                        for (int target = 0; target < Foes.Count && chained < 2; target++)
-                        {
-                            var foe = Foes[target];
-                            if (foe.health <= 0 || foe.friendly || math.distance(end, foe.position) < foe.size + 0.2f || math.distance(end, foe.position) > 12 || !game.Outpost.Visible(end, foe.position)) continue;
-                            Combat.Ray(Foes, body, end, math.normalizesafe(foe.position - end), 12, weapon.damage * frame * 0.3f, false, game.Outpost.Shield, struck, level: game.Challenge, weapon: weapon.needs);
-                            game.Effects.Crackle(foe.position); chained++;
-                        }
-                    }
-                    if (weapon.rail || weapon.beam)
-                    {
-                        if (!flying && weapon.beam) beamRange = math.distance(muzzle, end);
-                        if (weapon.rail) railUntil = Time.time + 0.10f;
-                        ray.sharedMaterial = railTwin.sharedMaterial = weapon.rail ? railLight : beamLight;
-                        ray.startWidth = railTwin.startWidth = weapon.rail ? 0.028f : flying ? 0.85f : 0.1f;
-                        ray.endWidth = railTwin.endWidth = weapon.rail ? 0.012f : flying ? 1.65f : 0.1f;
+                        float reach = weapon.rail ? 2000 : flying ? 3000 : 250;
+                        float3 end = Combat.Ray(Foes, body, muzzle, forward, WallRange(muzzle, forward, reach), 0, false, game.Outpost.Shield, null);
+                        ray.enabled = true; beamRange = math.distance(muzzle, end);
+                        ray.SetPosition(0, muzzle - system.Anchor); ray.SetPosition(1, end - system.Anchor);
+                        if (weapon.rail) railUntil = Time.time + 0.12f;
                         if (flying)
                         {
-                            float3 second = player.ship.position + math.rotate(player.ship.rotation, new float3(-port.x, port.y, port.z));
-                            float3 otherDirection = DeviceControls.VR && (weapon.rail || weapon.beam && math.any(aimedAt != 0)) ? math.normalizesafe(aimedAt - second, forward) : forward;
-                            float otherReach = WallRange(second, otherDirection, weapon.rail ? 2000 : 3000);
-                            float3 other = Combat.Ray(Foes, body, second, otherDirection, otherReach, weapon.damage * (weapon.beam ? frame : 1), weapon.rail, game.Outpost.Shield, struck, level: game.Challenge, weapon: weapon.needs);
-                            railTwin.enabled = true; railTwin.SetPosition(0, second - system.Anchor); railTwin.SetPosition(1, other - system.Anchor);
+                            otherPort = player.ship.position + math.rotate(player.ship.rotation, new float3(-port.x, port.y, port.z));
+                            var direction = DeviceControls.VR && math.any(aimedAt != 0) ? math.normalizesafe(aimedAt - otherPort, forward) : forward;
+                            otherHit = Combat.Ray(Foes, body, otherPort, direction, WallRange(otherPort, direction, reach), 0, false, game.Outpost.Shield, null);
                         }
-                    }
-                    if (weapon.melee)
-                    {
-                        bool robot = !game.Hermit.Aboard && Combat.Crosses(muzzle, forward * reach, game.Hermit.Position + math.normalizesafe(game.Hermit.Position), 1.2f);
-                        if (robot) game.Hermit.Punched();
-                        robot |= game.Frontier.Punch(muzzle, forward * reach);
-                        if (fists != null)
-                        {
-                            if (struck.Count == previousHits && reach >= fullReach && !grazedWall && !robot && !animal && math.length(end) > body.GroundRadius(math.normalizesafe(end)) + 0.12f) continue;
-                            fists.Contact(hand);
-                        }
-                        if (player.Powered)
-                        {
-                            if (struck.Count > previousHits && struck[previousHits].foe >= 0 && !struck[previousHits].ground)
-                            {
-                                if (player.energy < player.MaxEnergy || player.health < player.MaxHealth) game.Feats?.Add(Feat.PercussiveMaintenance);
-                                player.energy = math.min(player.MaxEnergy, player.energy + 22);
-                                player.health = math.min(player.MaxHealth, player.health + 8);
-                            }
-                            player.walker.velocity = Walker.MoveTowards(player.walker.velocity, forward * math.clamp(math.length(body.GravityAt(player.Position)) * 1.2f, 3, 11) + up * 1.5f, 12);
-                            player.walker.grounded = false;
-                            player.walker.position += up * 0.08f;
-                            game.Effects.Hit(end, -forward, 2);
-                        }
-                        for (int i = 0; i < Foes.Count; i++)
-                        {
-                            var foe = Foes[i];
-                            if (!foe.friendly && math.distance(foe.position, end) < foe.size + 1) { foe.velocity += forward * (player.Powered ? 45 : 8); Foes[i] = foe; }
-                        }
-                        if (math.length(end) < body.GroundRadius(math.normalizesafe(end)) + 1) game.Dig(end, player.Powered ? 3 : 1.4f, true);
-                    }
-                    else
-                    {
-                        ray.enabled = true;
-                        ray.SetPosition(0, muzzle - system.Anchor);
-                        ray.SetPosition(1, end - system.Anchor);
-                        if (game.Outpost.Shield.Blocks(muzzle, forward * reach, out _)) game.Outpost.Flash();
                     }
                 }
-                else if (flying && weapon.pellets == 2)
+                else
                 {
-                    weapon.pellets = 1;
-                    Combat.Fire(weapon, muzzle, forward, player.Velocity, ref rnd, Bolts);
-                    Combat.Fire(weapon, player.ship.position + math.rotate(player.ship.rotation, new float3(-port.x, port.y, port.z)), forward, player.Velocity, ref rnd, Bolts);
+                    if (weapon.beam || weapon.rail || weapon.melee)
+                    {
+                        float reach = weapon.melee ? fists != null ? fists.punchLengths[hand] : 4.5f : weapon.rail ? 2000 : flying ? 3000 : 250;
+                        float fullReach = reach;
+                        float3 end = muzzle + forward * reach;
+                        bool grazedWall = false;
+                        if (!game.Outpost.Visible(muzzle, end))
+                        {
+                            float near = 0, far = reach;
+                            for (int i = 0; i < 14; i++)
+                            {
+                                float mid = (near + far) * 0.5f;
+                                if (game.Outpost.Visible(muzzle, muzzle + forward * mid)) near = mid; else far = mid;
+                            }
+                            reach = near;
+                            if (!game.Outpost.Shield.Blocks(muzzle, forward * (reach + 0.02f), out _))
+                                game.Outpost.Breach(muzzle + forward * (reach + 0.01f), demolition * (weapon.beam ? frame : 1));
+                        }
+                        else if (fists != null) grazedWall = game.Outpost.PunchWall(muzzle, end, demolition);
+                        if (game.Outpost.Shield.Blocks(muzzle, forward * reach, out var shieldStop)) reach = math.distance(muzzle, shieldStop);
+                        if (system.Bodies[system.Reference].TryGetComponent<Scatter>(out var growth) && growth.Strike(muzzle, muzzle + forward * reach, demolition * (weapon.beam ? frame : 1), out float3 tree)) reach = math.distance(muzzle, tree);
+                        game.Corpses.Strike(muzzle, forward * reach, weapon.damage);
+                        int previousHits = struck.Count;
+                        end = Combat.Ray(Foes, body, muzzle, forward, reach, weapon.damage * (weapon.beam ? frame : 1), weapon.rail, game.Outpost.Shield, struck, level: game.Challenge, weapon: weapon.needs);
+                        bool animal = system.Bodies[system.Reference].TryGetComponent<Creatures>(out var wildlife) && wildlife.Strike(muzzle, end - muzzle);
+                        if (weapon.beam && game.Progression.ranks[0] >= 3)
+                        {
+                            int chained = 0;
+                            for (int target = 0; target < Foes.Count && chained < 2; target++)
+                            {
+                                var foe = Foes[target];
+                                if (foe.health <= 0 || foe.friendly || math.distance(end, foe.position) < foe.size + 0.2f || math.distance(end, foe.position) > 12 || !game.Outpost.Visible(end, foe.position)) continue;
+                                Combat.Ray(Foes, body, end, math.normalizesafe(foe.position - end), 12, weapon.damage * frame * 0.3f, false, game.Outpost.Shield, struck, level: game.Challenge, weapon: weapon.needs);
+                                game.WeaponImpact(Game.Impact.Crackle, foe.position); chained++;
+                            }
+                        }
+                        if (weapon.rail || weapon.beam)
+                        {
+                            if (!flying && weapon.beam) beamRange = math.distance(muzzle, end);
+                            if (weapon.rail) railUntil = Time.time + 0.10f;
+                            if (flying)
+                            {
+                                otherPort = player.ship.position + math.rotate(player.ship.rotation, new float3(-port.x, port.y, port.z));
+                                float3 otherDirection = DeviceControls.VR && (weapon.rail || weapon.beam && math.any(aimedAt != 0)) ? math.normalizesafe(aimedAt - otherPort, forward) : forward;
+                                float otherReach = WallRange(otherPort, otherDirection, weapon.rail ? 2000 : 3000);
+                                otherHit = Combat.Ray(Foes, body, otherPort, otherDirection, otherReach, weapon.damage * (weapon.beam ? frame : 1), weapon.rail, game.Outpost.Shield, struck, level: game.Challenge, weapon: weapon.needs);
+                            }
+                        }
+                        if (weapon.melee)
+                        {
+                            bool robot = !game.Hermit.Aboard && Combat.Crosses(muzzle, forward * reach, game.Hermit.Position + math.normalizesafe(game.Hermit.Position), 1.2f);
+                            if (robot) game.Hermit.Punched();
+                            robot |= game.Frontier.Punch(muzzle, forward * reach);
+                            if (fists != null)
+                            {
+                                if (struck.Count == previousHits && reach >= fullReach && !grazedWall && !robot && !animal && math.length(end) > body.GroundRadius(math.normalizesafe(end)) + 0.12f) continue;
+                                fists.Contact(hand);
+                            }
+                            if (player.Powered)
+                            {
+                                if (struck.Count > previousHits && struck[previousHits].foe >= 0 && !struck[previousHits].ground)
+                                {
+                                    if (player.energy < player.MaxEnergy || player.health < player.MaxHealth) game.Feats?.Add(Feat.PercussiveMaintenance);
+                                    player.energy = math.min(player.MaxEnergy, player.energy + 22);
+                                    player.health = math.min(player.MaxHealth, player.health + 8);
+                                }
+                                player.walker.velocity = Walker.MoveTowards(player.walker.velocity, forward * math.clamp(math.length(body.GravityAt(player.Position)) * 1.2f, 3, 11) + up * 1.5f, 12);
+                                player.walker.grounded = false;
+                                player.walker.position += up * 0.08f;
+                                game.WeaponImpact(Game.Impact.Hit, end, -forward, 2);
+                            }
+                            for (int i = 0; i < Foes.Count; i++)
+                            {
+                                var foe = Foes[i];
+                                if (!foe.friendly && math.distance(foe.position, end) < foe.size + 1) { foe.velocity += forward * (player.Powered ? 45 : 8); Foes[i] = foe; }
+                            }
+                            if (math.length(end) < body.GroundRadius(math.normalizesafe(end)) + 1) game.Dig(end, player.Powered ? 3 : 1.4f, true);
+                        }
+                        else
+                        {
+                            ray.enabled = true;
+                            ray.SetPosition(0, muzzle - system.Anchor);
+                            ray.SetPosition(1, end - system.Anchor);
+                            if (game.Outpost.Shield.Blocks(muzzle, forward * reach, out _)) game.Outpost.Flash();
+                        }
+                    }
+                    else if (flying && weapon.pellets == 2)
+                    {
+                        weapon.pellets = 1;
+                        Combat.Fire(weapon, muzzle, forward, player.Velocity, ref rnd, Bolts);
+                        Combat.Fire(weapon, player.ship.position + math.rotate(player.ship.rotation, new float3(-port.x, port.y, port.z)), forward, player.Velocity, ref rnd, Bolts);
+                    }
+                    else Combat.Fire(weapon, muzzle, forward, player.Velocity, ref rnd, Bolts, launchUp: weapon.needs == Gear.BackMissiles ? up : float3.zero);
                 }
-                else Combat.Fire(weapon, muzzle, forward, player.Velocity, ref rnd, Bolts, launchUp: weapon.needs == Gear.BackMissiles ? up : float3.zero);
-                if (weapon.sweep) { sweepIndex += 6; nextSweepPulse = Time.time + 0.24f; }
+                if (weapon.beam || weapon.rail)
+                {
+                    StyleRay(ray, weapon, flying);
+                    if (flying)
+                    {
+                        StyleRay(railTwin, weapon, true);
+                        railTwin.enabled = true; railTwin.SetPosition(0, otherPort - system.Anchor); railTwin.SetPosition(1, otherHit - system.Anchor);
+                    }
+                }
+                if (weapon.sweep) { nextSweepPulse = Time.time + 0.24f; }
                 else readyAt[slot] = Time.time + (fists != null ? 0 : weapon.period);
                 if (weapon.rail) railCharge = 0;
                 if (flying && weapon.beam) beamSlot = slot;
@@ -521,8 +601,10 @@ namespace Infinigame
                 if (flying && weapon.pellets == 1) left = !left;
                 if (weapon.melee && fists == null) player.Punch(1 - player.PunchHand);
                 Fired = Time.time;
+                game.ShareShot(0, slot, muzzle, (weapon.beam || weapon.rail) && ray.enabled ? (float3)ray.GetPosition(1) + system.Anchor : muzzle + forward, otherPort, otherHit, weapon.sweep ? sweepEndsAt : null, firstBolt);
             }
 
+            if (game.Visiting) return;
             // a ship setting down on ground too rough to sit on drops a charge ahead of itself to level it
             if (aloft && player.landing && !charged && Ship.Rough(body, player.ship.position))
             {
@@ -549,6 +631,8 @@ namespace Infinigame
                     if (foe.patrol && front.factory) foe.scattered = false;
                     bool hunting = !foe.friendly && !foe.scattered;
                     float3 quarry = game.Frontier.Target(foe.position, self);
+                    var pilot = game.NearerPilot(foe.position, quarry);
+                    if (pilot != null) quarry = pilot.at;
                     if (foe.outerGuard && foe.kind == FoeKind.Raider && math.distance(foe.position, game.Outpost.Position) > 220)
                         quarry = math.normalizesafe(game.Outpost.Place(new float3(0, 45, -70))) * (body.radius * Shapes.AirTop(body) + 45);
                     if (foe.emergence > 0 && !foe.stationary)
@@ -587,7 +671,7 @@ namespace Infinigame
                     float3 before = foe.position;
                     if (hunting || foe.scattered)
                     {
-                        bool fired = Combat.Hunt(ref foe, body, quarry, player.Velocity, game.Threat, dt, out var shot);
+                        bool fired = Combat.Hunt(ref foe, body, quarry, pilot?.velocity ?? player.Velocity, game.Threat, dt, out var shot);
                         if (foe.kind == FoeKind.Raider && body.kind == BodyKind.Rock)
                         {
                             float floor = body.radius * Shapes.AirTop(body) + foe.size;
@@ -686,78 +770,37 @@ namespace Infinigame
                 {
                     var bolt = Bolts[i];
                     bool clear = game.Outpost.Visible(bolt.position, bolt.position + bolt.velocity * dt) && !game.Outpost.Shield.Blocks(bolt.position, bolt.velocity * dt, out _);
-                    if (clear && system.Bodies[system.Reference].TryGetComponent<Creatures>(out var animals) && animals.Strike(bolt.position, bolt.velocity * dt)) { Bolts.RemoveAt(i); continue; }
+                    if (clear && system.Bodies[system.Reference].TryGetComponent<Creatures>(out var animals) && animals.Strike(bolt.position, bolt.velocity * dt)) { game.WeaponImpact(bolt.blast >= Combat.Nuclear ? Game.Impact.Nuke : Game.Impact.Hit, bolt.position, up, bolt.blast >= Combat.Nuclear ? 1.6f * bolt.blast : 1); Bolts.RemoveAt(i); continue; }
                     if (clear && system.Bodies[system.Reference].TryGetComponent<Scatter>(out var trees) && trees.Strike(bolt.position, bolt.position + bolt.velocity * dt, bolt.damage, out float3 wood))
-                    { game.Dig(wood, math.max(0.5f, bolt.blast), !bolt.hostile && !bolt.robot && bolt.weapon.HasValue); game.Effects.Hit(wood, up, 1); Bolts.RemoveAt(i); continue; }
-                    if (game.Outpost.Visible(bolt.position, bolt.position + bolt.velocity * dt)) continue;
-                    float near = 0, far = dt;
-                    for (int j = 0; j < 12; j++)
-                    {
-                        float mid = (near + far) * 0.5f;
-                        if (game.Outpost.Visible(bolt.position, bolt.position + bolt.velocity * mid)) near = mid; else far = mid;
-                    }
-                    // A cannon round can cross the turret and its backing wall in the same physics step.
-                    if (!bolt.hostile && bolt.homing == 0 && bolt.ejectTime <= 0 && Foes.Any(foe => !foe.friendly && foe.health > 0
-                        && !(bolt.robot && foe.kind == FoeKind.Mind) && Combat.Crosses(bolt.position, bolt.velocity * near - foe.velocity * dt, foe.position, foe.size)))
-                    {
-                        bolt.velocity *= near / dt;
-                        Bolts[i] = bolt;
-                        continue;
-                    }
-                    if (game.Outpost.Shield.Blocks(bolt.position, bolt.velocity * far, out _)) game.Outpost.Flash();
-                    else
-                    {
-                        float3 at = bolt.position + bolt.velocity * far;
-                        game.Outpost.Breach(at, bolt.damage);
-                        game.Effects.Hit(at, -math.normalizesafe(bolt.velocity), math.max(1, bolt.blast), float3.zero);
-                    }
-                    Bolts.RemoveAt(i);
+                    { game.Dig(wood, math.max(0.5f, bolt.blast), !bolt.hostile && !bolt.robot && bolt.weapon.HasValue, bolt.pilot); game.WeaponImpact(bolt.blast >= Combat.Nuclear ? Game.Impact.Nuke : Game.Impact.Hit, wood, up, bolt.blast >= Combat.Nuclear ? 1.6f * bolt.blast : 1); Bolts.RemoveAt(i); continue; }
+                    StopAtWall(i, dt);
                 }
-                hurt += Combat.Step(Bolts, Foes, body, self, player.Velocity, flying ? Combat.ShipRadius : Combat.PersonRadius, dt, struck, game.Outpost.Shield, game.Outpost.Visible, game.Challenge);
+                game.HitNearbyPilots(Bolts, system.Reference, dt);
+                hurt += Combat.Step(Bolts, Foes, body, self, player.Velocity, flying ? Combat.ShipRadius : Combat.PersonRadius, dt, struck, game.Outpost.Shield, game.Outpost.Visible, game.Challenge, game.InParty ? game.MissileTarget : null);
             }
             if (hurt > 0f) player.Hurt(hurt, !flying ? $"Gunned down by Skimmers on {body.name}" : there ? "Shot to pieces by the Presence citadel" : $"Shot down over {body.name}");
 
             // every strike shows: sparks and a chunk off whatever hull it hit, a fireball or a cloud of
             // steam where something big came down, a flash where anything else did, and a crater
-            var effects = game.Effects;
             foreach (var strike in struck)
             {
-                if (strike.shield) { game.Outpost.Flash(); continue; }
+                if (strike.shield) { game.WeaponImpact(Game.Impact.Shield, strike.at); continue; }
                 game.Corpses.Strike(strike.at, float3.zero, strike.blast * 20, math.max(0.7f, strike.blast));
-                float3 where = math.normalizesafe(strike.at, up);
                 // a ship's guns, its own or a raider's, tear far bigger holes than anything carried
                 if (strike.blast > 0 && system.Bodies[system.Reference].TryGetComponent<Creatures>(out var animals)) animals.Strike(strike.at, float3.zero, strike.blast);
                 float hole = strike.blast * (player.flying ? 2.5f : 1f);
-                bool sea = strike.ground && body.SeaRadius > 0f && body.GroundRadius(where) < body.SeaRadius;
                 // a nuclear blast spares nothing near it, whoever fired it
                 if (!strike.robot && !strike.hostile)
                     for (int i = 0; i < Foes.Count; i++)
                         if (i == strike.foe || strike.blast > 0 && math.distance(Foes[i].position, strike.at) < strike.blast && game.Outpost.Visible(strike.at, Foes[i].position)) playerHits.Add(Foes[i].seed);
-                if (strike.blast >= Combat.Nuclear)
-                {
-                    effects.Mushroom(strike.at, where, 1.6f * strike.blast);
-                    game.Sounds.Nuke();
-                    if (strike.hostile) player.Hurt(game.Outpost.Shield.Blocks(strike.at, self - strike.at, out _) ? 0 : Combat.NuclearDamage(body, strike.at, self, strike.blast), "Caught in the blast of a nuclear torpedo");
-                }
-                else if (strike.foe >= 0)
-                {
-                    var foe = Foes[strike.foe];
-                    if (foe.kind == FoeKind.Sentry && !foe.stationary) game.Sounds.Encounter(EncounterCue.ShellHit, strike.at);
-                    effects.Flesh(strike.at, math.normalizesafe(strike.at - foe.position, -where), math.min(foe.size, 4), foe.velocity);
-                }
-                else if (sea && strike.blast >= 1.2f) effects.Steam(strike.at, where, hole);
-                else if (strike.ground && strike.blast >= 5f) effects.Explode(strike.at, float3.zero, 0.8f * strike.blast);
-                else if (strike.blast > 0.21f || !weapon.beam && !weapon.sweep || Time.time >= nextScorch)
-                {
-                    effects.Impact(strike.at, where, math.max(flying && weapon.beam ? 3.5f : 1, strike.blast), weapon.beam && !strike.hostile && !strike.robot);
-                    nextScorch = Time.time + 0.12f;
-                }
+                PresentStrike(strike, weapon, flying);
+                if (strike.blast >= Combat.Nuclear && strike.hostile) player.Hurt(game.Outpost.Shield.Blocks(strike.at, self - strike.at, out _) ? 0 : Combat.NuclearDamage(body, strike.at, self, strike.blast), "Caught in the blast of a nuclear torpedo");
                 if (!strike.ground) continue;
                 game.Sounds.Thud(math.saturate(strike.blast / 6f) * math.saturate(1.2f - math.distance(strike.at, self) / 400f));
                 if (strike.level) game.Level(strike.at);
                 else if (strike.blast >= 1.2f || Time.time >= nextCarve)
                 {
-                    game.Dig(strike.at, math.max(flying && weapon.beam ? 4.5f : 1.4f, hole), strike.weapon.HasValue);
+                    game.Dig(strike.at, math.max(flying && weapon.beam ? 4.5f : 1.4f, hole), strike.weapon.HasValue, strike.pilot);
                     if (strike.blast < 1.2f) nextCarve = Time.time + 0.12f;
                 }
             }
@@ -769,24 +812,53 @@ namespace Infinigame
                 float away = math.distance(foe.position, self);
                 if (foe.health <= 0f)
                 {
-                    var corpse = Models.Wreck(foe.stationary ? "Spine turret" : foe.kind == FoeKind.Raider ? "Harrower" : foe.kind == FoeKind.Sentry ? foe.caste.ToString() : foe.kind == FoeKind.Mind ? "Mind" : "Skimmer");
-                    game.Corpses.Add(corpse, foe.kind == FoeKind.Raider ? raiderHull : broodShell, foe.position, Quaternion.LookRotation(foe.forward, up), foe.velocity, foe.kind == FoeKind.Raider ? 0.8f : foe.kind == FoeKind.Mind ? foe.size * 0.2f : 0.25f, foe.kind == FoeKind.Mind ? foe.size / 2 : 1, foe.kind == FoeKind.Mind, math.min(9, foe.size * 1.4f));
+                    game.PartyWreck(foe);
                     if (foe.stationary) body.foundations.RemoveAll(foundation => math.distance(foundation.xyz, foe.position) < 5);
                     bool credited = playerHits.Remove(foe.seed);
                     var front = game.Frontier.State(system.Reference, game.Frontier.Region(system.Reference, foe.position));
-                    if (credited) War.Kill(front, foe.kind == FoeKind.Raider);
+                    if (credited || !string.IsNullOrEmpty(foe.finisher)) War.Kill(front, foe.kind == FoeKind.Raider);
                     else if (foe.kind == FoeKind.Raider) front.alienShips = math.max(0, front.alienShips - 1);
                     else front.aliens = math.max(0, front.aliens - 1);
-                    if (credited && weapon.rail) { player.health = math.min(player.MaxHealth, player.health + 8); player.hull = math.min(player.MaxHull, player.hull + 8); }
-                    if (foe.kind == FoeKind.Sentry && !foe.stationary) game.Sounds.Encounter(EncounterCue.Collapse, foe.position);
-                    else game.Sounds.Boom(math.saturate(1f - away / 2500f), foe.kind != FoeKind.Drone);
-                    if (!foe.friendly) game.Feats?.Kill(foe.finishingWeapon, foe.kind == FoeKind.Raider && !foe.stationary, foe.hitByPilot && foe.wingmateKill);
-                    game.Award(foe.kind, credited);
+                    if (credited && string.IsNullOrEmpty(foe.finisher) && weapon.rail) { player.health = math.min(player.MaxHealth, player.health + 8); player.hull = math.min(player.MaxHull, player.hull + 8); }
+                    if (!string.IsNullOrEmpty(foe.finisher)) game.CreditGuest(foe);
+                    else if (!foe.friendly) game.Feats?.Kill(foe.finishingWeapon, foe.kind == FoeKind.Raider && !foe.stationary, foe.hitByPilot && foe.wingmateKill);
+                    game.Award(foe.kind, credited && string.IsNullOrEmpty(foe.finisher));
                 }
-                else if (foe.outerGuard || foe.guardian || foe.kind == FoeKind.Mind || foe.kind == FoeKind.Sentry || (foe.kind == FoeKind.Base ? there : !(foe.kind == FoeKind.Raider ? away > 6000f || (ashore > 25f && !player.Has(Gear.BackMissiles)) : away > 350f))) continue;
+                else if (game.NearerPilot(foe.position, self) != null || foe.outerGuard || foe.guardian || foe.kind == FoeKind.Mind || foe.kind == FoeKind.Sentry || (foe.kind == FoeKind.Base ? there : !(foe.kind == FoeKind.Raider ? away > 6000f || (ashore > 25f && !player.Has(Gear.BackMissiles)) : away > 350f))) continue;
                 Foes.RemoveAt(i);
             }
 
+        }
+
+        public void ShowWreck(Foe foe)
+        {
+            var up = math.normalizesafe(foe.position, math.up());
+            var corpse = Models.Wreck(foe.stationary ? "Spine turret" : foe.kind == FoeKind.Raider ? "Harrower" : foe.kind == FoeKind.Sentry ? foe.caste.ToString() : foe.kind == FoeKind.Mind ? "Mind" : "Skimmer");
+            game.Corpses.Add(corpse, foe.kind == FoeKind.Raider ? raiderHull : broodShell, foe.position, Quaternion.LookRotation(foe.forward, up), foe.velocity, foe.kind == FoeKind.Raider ? 0.8f : foe.kind == FoeKind.Mind ? foe.size * 0.2f : 0.25f, foe.kind == FoeKind.Mind ? foe.size / 2 : 1, foe.kind == FoeKind.Mind, math.min(9, foe.size * 1.4f));
+            if (foe.kind == FoeKind.Sentry && !foe.stationary) game.Sounds.Encounter(EncounterCue.Collapse, foe.position);
+            else game.Sounds.Boom(math.saturate(1f - math.distance(foe.position, game.Player.Position) / 2500f), foe.kind != FoeKind.Drone);
+        }
+
+        public void PresentStrike(Strike strike, Weapon weapon, bool flying)
+        {
+            var body = game.System.Descriptor.bodies[game.CombatWorld];
+            var up = math.normalizesafe(strike.at, math.up());
+            if (strike.shield) game.WeaponImpact(Game.Impact.Shield, strike.at);
+            else if (strike.blast >= Combat.Nuclear) game.WeaponImpact(Game.Impact.Nuke, strike.at, up, 1.6f * strike.blast);
+            else if (strike.foe >= 0 && strike.foe < Foes.Count)
+            {
+                var foe = Foes[strike.foe];
+                game.WeaponImpact(Game.Impact.Flesh, strike.at, math.normalizesafe(strike.at - foe.position, -up), math.min(foe.size, 4), foe.velocity);
+                if (game.CombatWorld == game.System.Reference && foe.kind == FoeKind.Sentry && !foe.stationary) game.Sounds.Encounter(EncounterCue.ShellHit, strike.at);
+            }
+            else if (strike.ground && strike.blast >= 1.2f && body.SeaRadius > 0 && body.GroundRadius(up) < body.SeaRadius)
+                game.WeaponImpact(Game.Impact.Steam, strike.at, up, strike.blast * (flying ? 2.5f : 1));
+            else if (strike.ground && strike.blast >= 5) game.WeaponImpact(Game.Impact.Explosion, strike.at, up, 0.8f * strike.blast);
+            else if (strike.blast > 0.21f || !weapon.beam && !weapon.sweep || Time.time >= nextScorch)
+            {
+                game.WeaponImpact(weapon.beam && !strike.hostile && !strike.robot ? Game.Impact.Beam : Game.Impact.Sparks, strike.at, up, math.max(flying && weapon.beam ? 3.5f : 1, strike.blast));
+                nextScorch = Time.time + 0.12f;
+            }
         }
 
         // Decides when the next foes arrive.

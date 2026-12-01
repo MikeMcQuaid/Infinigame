@@ -18,6 +18,9 @@ case "$platform" in
     cp -R "Build/$platform/." "$package/"
     script/lib/windows-icon "$package/Infinigame.exe" Build/windows-icon.res
     script/lib/windows-cc -Os -s -municode -mwindows -Wl,--subsystem,windows script/lib/windows-launcher.c Build/windows-icon.res -o "$package/Infinigame-VR.exe"
+    script/lib/windows-cc -shared -Os -s ThirdParty/OpenVR/keyboard.c ThirdParty/OpenVR/openvr_api.dll -o "$package/InfinigameKeyboard.dll"
+    cp ThirdParty/OpenVR/openvr_api.dll "$package/"
+    cp ThirdParty/OpenVR/LICENSE "$package/OpenVR-LICENSE.txt"
     cp Assets/Infinigame/Icon.png "$package/Infinigame.png"
     ;;
   iOS)

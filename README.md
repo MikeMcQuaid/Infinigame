@@ -12,6 +12,12 @@ Infinigame is a sci-fi action RPG that mixes first-person shooting, colony build
 
 The desktop links follow the latest successful build on `main`. Open the download and extract the game ZIP inside. [Installation and controls](PLATFORMS.md)
 
+## 🧭 Take friends on an expedition
+
+Up to four players can explore one solar system over the same Wi-Fi or Ethernet network. From the pause menu, choose **Multiplayer**, save your player name the first time and choose **Start hosting**. Your friends choose **Join multiplayer** on the title screen, confirm their names, select your expedition and choose their own difficulty. Hosting and joining use the same name, which you can change in **Settings → Player name**. If friends can’t see your expedition, **Join by address** takes the local IPv4 address shown in your hosting menu.
+
+Fight together or take separate ships to different worlds. The host builds the colonies, saves the expedition and can pause for everyone. If the host uses a cheat, it applies to the whole crew and disables further achievements for that expedition. Joining a friend leaves your own save slots intact.
+
 ## 🥊 Below the forest floor
 
 The Foundry builds machines to protect the wildlife on the surface. Its rival, the Presence, grows living ships and breeds whole broods underground. In Foundry armour you can punch through a tunnel wall to find another way in. When the creatures close in, a powered punch restores some of your health and energy.

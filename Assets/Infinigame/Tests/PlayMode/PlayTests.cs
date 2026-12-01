@@ -47,7 +47,7 @@ namespace Infinigame.Tests
             uint nextSeed = 91;
             Game.NewSeed = () => nextSeed++;
             Game.Start = Campaign.Citadel;
-            foreach (string kept in new[] { "detail", "muted", "silent", "voice", "robot", "subtitles", "robotStrength", "automaticQuality", "invertShipPitch", "difficulty", "fistPitch", "fistYaw", "fistRoll", "palmSetback", "wristAlong", "wristHeight", "wristAround", "wristRotation" }) PlayerPrefs.DeleteKey($"{Game.Prefs}.{kept}");
+            foreach (string kept in new[] { "playerName", "nearbyDifficulty", "detail", "muted", "silent", "voice", "robot", "subtitles", "robotStrength", "automaticQuality", "invertShipPitch", "difficulty", "fistPitch", "fistYaw", "fistRoll", "palmSetback", "wristAlong", "wristHeight", "wristAround", "wristRotation" }) PlayerPrefs.DeleteKey($"{Game.Prefs}.{kept}");
             foreach (string kept in new[] { "test-save.json", "test-save2.json", "test-save3.json", Oracle.Store }) File.Delete(Path.Combine(Application.persistentDataPath, kept));
             // no test may spend a real player's plan: the oracle answers from a script, and until a
             // test supplies stand-ins there are no tools for it to run
@@ -1467,7 +1467,8 @@ namespace Infinigame.Tests
             int tiers = QualitySettings.names.Length, tier = QualitySettings.GetQualityLevel();
             float look = DesktopControls.Sensitivity;
             yield return Choose(Game.Settings);
-            Assert.AreEqual(10, game.Items.Length);
+            Assert.AreEqual(11, game.Items.Length);
+            CollectionAssert.Contains(game.Items, "Player name");
             CollectionAssert.Contains(game.Items, "DIFFICULTY   ·   NORMAL");
             CollectionAssert.Contains(game.Items, "SHIP STICK PITCH   ·   NORMAL");
             CollectionAssert.Contains(game.Items, Game.Writers);
@@ -1778,7 +1779,8 @@ namespace Infinigame.Tests
             yield return Choose("Quit to title");
             Assert.IsTrue(game.Title);
             Assert.IsTrue(game.Paused);
-            Assert.AreEqual(Game.Slots + 5, game.Items.Length, "three slots, language model, achievements, delete, settings and quit");
+            CollectionAssert.AreEquivalent(new[] { Game.Writers, Game.CollectionPage, "Join multiplayer", Game.Settings, "Quit to desktop" },
+                game.Items.Skip(Game.Slots).ToArray());
             Assert.AreEqual("SLOT 1   ·   " + Campaign.Missions[3].name.ToUpperInvariant(), game.Items[0]);
             Assert.AreEqual("SLOT 2   ·   NEW GAME", game.Items[1]);
             Assert.AreEqual(0, game.Selected, "the slot played last is the one offered");

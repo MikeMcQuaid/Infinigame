@@ -64,9 +64,10 @@ namespace Infinigame
         Text place, readout, promptText, promptKey, bannerTitle, bannerSub, cardHead, cardTitle, cardBody, cardFoot, briefHead, briefTitle, briefTask, briefRows, briefWords, askText, captionText;
         Text speaker, line, draft, talkKeys, menuTitle, menuSub, menuNote, menuKeys, stats, runText, newsText;
         Text[] menuItems;
+        readonly Text[] deleteSlots = new Text[Game.Slots];
         readonly Text[] achievementCounts = new Text[Achievements.Catalogue.Length];
         Text lesson, cheatGlyph, dogLink;
-        Image pageBackground, attributePlate, collectionPlate, pointerFocus;
+        Image pageBackground, attributePlate, collectionPlate, entryPlate, pointerFocus;
         RectTransform menuContent;
         readonly List<(Text label, Text action, Image divider, string key)> helpKeys = new List<(Text, Text, Image, string)>();
         Image reticle, menuBar, flash, murk, beacon, askMark;
@@ -84,6 +85,7 @@ namespace Infinigame
         Text attributes;
         RawImage mapImage;
         Canvas worldMarkers;
+        Text partyRoster;
         Renderer surround;
         Material surroundInk;
         WeaponGlyph weaponGlyph;
@@ -126,6 +128,7 @@ namespace Infinigame
             flash = Fill(root, centre, Vector2.zero, Vector2.zero, Color.clear);
             Stretch(flash);
 
+            partyRoster = Label(canvas.transform, new Vector2(0.5f, 1), new Vector2(0, -76), new Vector2(800, 116), 20, TextAnchor.UpperCenter, Accent);
             worldMarkers = new GameObject("World indicators", typeof(Canvas)).GetComponent<Canvas>();
             worldMarkers.transform.SetParent(transform, false);
             worldMarkers.gameObject.layer = host.layer;
@@ -306,7 +309,21 @@ namespace Infinigame
             menuTitle = Label(menuContent, centre, new Vector2(0f, 250f), new Vector2(1600f, 90f), 62, TextAnchor.MiddleCenter, Ink);
             menuSub = Label(menuContent, centre, new Vector2(0f, 178f), new Vector2(1600f, 26f), 16, TextAnchor.MiddleCenter, Dim);
             menuNote = Label(menuContent, centre, new Vector2(0f, 124f), new Vector2(1600f, 68f), 16, TextAnchor.MiddleCenter, Dim);
+            entryPlate = Fill(menuContent, centre, new Vector2(0, 64), new Vector2(580, 50), new Color(0.08f, 0.17f, 0.22f, 1));
+            Fill(entryPlate.transform, centre, new Vector2(0, -23), new Vector2(580, 3), Accent);
             menuBar = Fill(menuContent, centre, Vector2.zero, new Vector2(3f, 30f), Accent);
+            for (int i = 0; i < deleteSlots.Length; i++)
+            {
+                var button = Fill(menuContent, centre, Vector2.zero, new Vector2(54, 44), new Color(0.18f, 0.10f, 0.10f, 0.95f));
+                deleteSlots[i] = Label(button.transform, centre, Vector2.zero, new Vector2(54, 44), 22, TextAnchor.MiddleCenter, Ink);
+                deleteSlots[i].name = $"Delete slot {i + 1}";
+                Fill(button.transform, centre, new Vector2(0, -2), new Vector2(15, 17), Ink);
+                Fill(button.transform, centre, new Vector2(0, 9), new Vector2(21, 3), Ink);
+                Fill(button.transform, centre, new Vector2(0, 12), new Vector2(8, 3), Ink);
+                foreach (float x in new[] { -3f, 3f })
+                    Fill(button.transform, centre, new Vector2(x, -2), new Vector2(2, 10), Glass);
+                button.gameObject.SetActive(false);
+            }
             menuItems = new Text[Mathf.Max(16, Achievements.Catalogue.Length + 1)];
             for (int i = 0; i < menuItems.Length; i++)
                 menuItems[i] = Label(menuContent, centre, new Vector2(0f, 64f - 60f * i), new Vector2(900f, 50f), 30, TextAnchor.MiddleCenter, Ink);
@@ -452,6 +469,12 @@ namespace Infinigame
             return false;
         }
         public bool CheatAt(Vector2 pointer) => Hit(cheatGlyph.rectTransform, pointer, out _);
+        public int DeleteAt(Vector2 pointer)
+        {
+            for (int i = 0; i < deleteSlots.Length; i++)
+                if (game.CanDeleteSlot(i) && Hit(deleteSlots[i].rectTransform, pointer, out _)) return i;
+            return -1;
+        }
         public int MenuItemAt(Vector2 pointer)
         {
             for (int i = 0, count = Mathf.Min(game.Items.Length, menuItems.Length); i < count; i++)
@@ -469,7 +492,8 @@ namespace Infinigame
                 if (game.Paused || game.Dead)
                 {
                     int item = MenuItemAt(at);
-                    target = item >= 0 ? menuItems[item] : cheatGlyph.enabled && CheatAt(at) ? cheatGlyph : null;
+                    int delete = DeleteAt(at);
+                    target = delete >= 0 ? deleteSlots[delete] : item >= 0 ? menuItems[item] : cheatGlyph.enabled && CheatAt(at) ? cheatGlyph : null;
                 }
                 else if (game.Player.SystemView)
                 {
@@ -694,7 +718,7 @@ namespace Infinigame
                 lessonPlate.anchoredPosition = new Vector2(0, lesson.rectTransform.anchoredPosition.y + (lesson.rectTransform.rect.height - lessonPlate.rect.height) * 0.5f);
             }
             var microphone = game.GetComponent<VoiceInput>();
-            cheatGlyph.enabled = game.Paused && !game.Levelling;
+            cheatGlyph.enabled = game.Paused && !game.Levelling && !game.Visiting;
             cheatGlyph.rectTransform.anchoredPosition = new Vector2(-22 - (Screen.width - Screen.safeArea.xMax) / canvas.scaleFactor, 22 + Screen.safeArea.yMin / canvas.scaleFactor);
             if (game.ShowControls) foreach (var binding in helpKeys)
             {
@@ -790,6 +814,7 @@ namespace Infinigame
                 string mission = game.Stage >= Campaign.Won ? "THE SYSTEM IS FREE" : game.Mission.name.ToUpperInvariant();
                 bool collection = paged && game.Page == Game.CollectionPage;
                 collectionPlate.enabled = collection;
+                entryPlate.gameObject.SetActive(game.EditingPilot);
                 menuSub.fontSize = collection ? 26 : 16;
                 menuSub.color = collection ? Accent : Dim;
                 menuNote.fontSize = collection ? 22 : 16;
@@ -806,15 +831,16 @@ namespace Infinigame
                     : game.Page == Game.Writers ? "EXPEDITION DIALOGUE AND GUIDANCE"
                     : game.Page == Game.WristAlignment ? "LEFT FOREARM" : game.Page == Game.HandAlignment ? "LEFT AND RIGHT GAUNTLETS"
                     : settings ? "HOW THE GAME LOOKS AND SOUNDS, AND WHO WRITES FOR IT THROUGH YOUR OWN ACCOUNT"
+                    : game.NearbyPage ? "LOCAL NETWORK · UP TO FOUR PLAYERS"
                     : game.Title ? "CHOOSE A SLOT TO PLAY   ·   EACH KEEPS A GAME AND A JOURNAL OF ITS OWN"
                     : $"THE {worlds[0].name.ToUpperInvariant()} SYSTEM   ·   {mission}   ·   DEPTH {game.Depth}   ·   {game.Journal.Count} JOURNAL ENTRIES";
                 menuNote.text = game.Dead ? game.Tally : paged ? game.Hint : "";
-                menuKeys.text = collection ? DeviceControls.Key("ARROW KEYS SELECT · ESC BACK", "STICK / D-PAD SELECTS · B BACK", "TAP AN ACHIEVEMENT FOR DETAILS", "EITHER STICK SELECTS · RIGHT B BACK") : game.Levelling ? DeviceControls.Key("UP / DOWN · RETURN CHOOSES", "STICK / D-PAD · A CHOOSES", "TAP TO CHOOSE", "EITHER TRIGGER CHOOSES") : game.Dead ? DeviceControls.Key("RETURN", "A", "TAP", "TRIGGER") + " · TRY AGAIN" : DeviceControls.Key("UP / DOWN · RETURN CHOOSES · ESC BACK", "STICK / D-PAD · A CHOOSES · B BACK", "TAP TO CHOOSE", "EITHER STICK SELECTS · EITHER TRIGGER CHOOSES · RIGHT B BACK");
+                menuKeys.text = game.CanDeleteSlot(game.Selected) ? DeviceControls.Key("UP / DOWN · SELECT SLOT       RIGHT · DELETE       RETURN · CHOOSE", "UP / DOWN · SELECT SLOT       RIGHT · DELETE       A · CHOOSE", "TAP A SLOT TO PLAY OR DELETE TO REMOVE IT", "UP / DOWN · SELECT SLOT       RIGHT · DELETE       TRIGGER · CHOOSE") : collection ? DeviceControls.Key("ARROW KEYS SELECT · ESC BACK", "STICK / D-PAD SELECTS · B BACK", "TAP AN ACHIEVEMENT FOR DETAILS", "EITHER STICK SELECTS · RIGHT B BACK") : game.Levelling ? DeviceControls.Key("UP / DOWN · RETURN CHOOSES", "STICK / D-PAD · A CHOOSES", "TAP TO CHOOSE", "EITHER TRIGGER CHOOSES") : game.Dead ? DeviceControls.Key("RETURN", "A", "TAP", "TRIGGER") + " · TRY AGAIN" : DeviceControls.Key("UP / DOWN · RETURN CHOOSES · ESC BACK", "STICK / D-PAD · A CHOOSES · B BACK", "TAP TO CHOOSE", "EITHER STICK SELECTS · EITHER TRIGGER CHOOSES · RIGHT B BACK");
                 var safe = ScreenPanel.rect.size;
                 if (!DeviceControls.VR) safe = Vector2.Scale(safe, new Vector2(Screen.safeArea.width / Mathf.Max(1, Screen.width), Screen.safeArea.height / Mathf.Max(1, Screen.height)));
                 menuContent.localScale = Vector3.one * Mathf.Min(1, safe.x / 1500f, safe.y / 960f);
                 if (!DeviceControls.VR) menuContent.anchoredPosition = (Screen.safeArea.center - new Vector2(Screen.width, Screen.height) / 2) / canvas.scaleFactor;
-                int rows = collection ? Game.AchievementRowsPerColumn : game.Page != "Missions" && items.Length > 9 ? (items.Length + 1) / 2 : items.Length;
+                int rows = collection ? Game.AchievementRowsPerColumn : !game.AtSlotMenu && game.Page != "Missions" && items.Length > 9 ? (items.Length + 1) / 2 : items.Length;
                 float spacing = collection ? 48 : Mathf.Min(60, 440f / Mathf.Max(1, rows - 1));
                 for (int i = 0; i < menuItems.Length; i++)
                 {
@@ -823,15 +849,16 @@ namespace Infinigame
                     float x = rows == items.Length ? 0 : i < rows ? -280 : 280;
                     bool achievement = collection && i < Achievements.Catalogue.Length;
                     if (collection) x = achievement ? (i < rows ? -305 : 305) : 0;
-                    menuItems[i].alignment = achievement ? TextAnchor.MiddleLeft : TextAnchor.MiddleCenter;
+                    bool field = game.EditingPilot && i == 0;
+                    menuItems[i].alignment = achievement || field ? TextAnchor.MiddleLeft : TextAnchor.MiddleCenter;
                     menuItems[i].rectTransform.anchoredPosition = new Vector2(x, collection && !achievement ? -355 : (collection ? 178 : 64) - spacing * (i % rows));
-                    menuItems[i].horizontalOverflow = game.Page == "Missions" ? HorizontalWrapMode.Overflow : HorizontalWrapMode.Wrap;
+                    menuItems[i].horizontalOverflow = game.Page == "Missions" || game.AtSlotMenu && i < Game.Slots ? HorizontalWrapMode.Overflow : HorizontalWrapMode.Wrap;
                     menuItems[i].resizeTextForBestFit = true;
                     menuItems[i].resizeTextMinSize = 16;
                     menuItems[i].resizeTextMaxSize = achievement ? 27 : 30;
-                    menuItems[i].rectTransform.sizeDelta = new Vector2(achievement ? 560 : x == 0 ? 1100 : 530, Mathf.Min(50, spacing - 2));
-                    bool submenu = items[i] == Game.CollectionPage || items[i] == Game.Settings || items[i] == Game.Writers || items[i] == Game.Cheats || items[i] == "Controls" || items[i] == "Choose mission" || items[i] == "Expedition map" || items[i] == Game.HandAlignment || items[i] == Game.WristAlignment || game.Page == Game.Writers && items[i] != "Back" && items[i] != "Sign out";
-                    menuItems[i].text = items[i] + (submenu ? "   ›" : "");
+                    menuItems[i].rectTransform.sizeDelta = new Vector2(field ? 540 : achievement ? 560 : x == 0 ? 1100 : 530, Mathf.Min(50, spacing - 2));
+                    bool submenu = items[i] == "Player name" || items[i] == "Join multiplayer" || items[i] == "Multiplayer" || items[i] == "Join by address" || items[i] == Game.CollectionPage || items[i] == Game.Settings || items[i] == Game.Writers || items[i] == Game.Cheats || items[i] == "Controls" || items[i] == "Choose mission" || items[i] == "Expedition map" || items[i] == Game.HandAlignment || items[i] == Game.WristAlignment || game.Page == Game.Writers && items[i] != "Back" && items[i] != "Sign out";
+                    menuItems[i].text = items[i] + (field && game.Selected == 0 ? " ▏" : submenu && !field ? "   ›" : "");
                     menuItems[i].color = i == game.Selected && collection ? Ink : items[i] == Game.Writers || achievement && items[i].StartsWith("✓") ? Accent : i == game.Selected ? Ink : Dim;
                     if (i < achievementCounts.Length && achievementCounts[i] != null)
                     {
@@ -839,8 +866,20 @@ namespace Infinigame
                         achievementCounts[i].color = menuItems[i].color;
                     }
                 }
+                float slotWidth = 0;
+                if (game.AtSlotMenu)
+                    for (int i = 0; i < Game.Slots; i++) slotWidth = Mathf.Max(slotWidth, Mathf.Min(830, menuItems[i].preferredWidth));
+                for (int i = 0; i < deleteSlots.Length; i++)
+                {
+                    var button = (RectTransform)deleteSlots[i].transform.parent;
+                    button.gameObject.SetActive(game.CanDeleteSlot(i));
+                    if (!button.gameObject.activeSelf) continue;
+                    menuItems[i].rectTransform.sizeDelta = new Vector2(slotWidth + 12, menuItems[i].rectTransform.sizeDelta.y);
+                    button.anchoredPosition = menuItems[i].rectTransform.anchoredPosition + Vector2.right * (slotWidth / 2 + 43);
+                    button.GetComponent<Image>().color = game.DeleteSelected && i == game.Selected ? new Color(0.46f, 0.19f, 0.15f) : new Color(0.18f, 0.1f, 0.1f, 0.95f);
+                }
                 var chosen = menuItems[math.min(game.Selected, items.Length - 1)];
-                menuBar.rectTransform.anchoredPosition = chosen.rectTransform.anchoredPosition - new Vector2((collection && game.Selected < Achievements.Catalogue.Length ? chosen.rectTransform.rect.width : chosen.preferredWidth) / 2f + 22f, 0f);
+                menuBar.rectTransform.anchoredPosition = game.DeleteSelected && game.CanDeleteSlot(game.Selected) ? ((RectTransform)deleteSlots[game.Selected].transform.parent).anchoredPosition - Vector2.right * 34 : game.EditingPilot && game.Selected == 0 ? entryPlate.rectTransform.anchoredPosition - Vector2.right * 288 : chosen.rectTransform.anchoredPosition - new Vector2((collection && game.Selected < Achievements.Catalogue.Length ? chosen.rectTransform.rect.width : chosen.preferredWidth) / 2f + 22f, 0f);
             }
             Show(menu, game.Paused || game.Dead, game.Dead ? 1.5f : 10f);
 
@@ -920,6 +959,22 @@ namespace Infinigame
             Vector3 eye = view.transform.position, ground = system.Bodies[system.Reference].transform.position, self = player.Position - system.Anchor;
             Vector2 middle = ((RectTransform)canvas.transform).rect.size / 2f;
             // how far off another world is means something only from space: from the ground they are names in the sky
+            partyRoster.text = game.PartyStatus;
+            if (game.InParty && !game.Title && !game.Paused)
+            {
+                foreach (var member in game.Teammates)
+                {
+                    string bodyName = worlds[member.world].name;
+                    partyRoster.text += (string.IsNullOrEmpty(partyRoster.text) ? "" : "\n") + member.Label + " · " + bodyName;
+                    if (charting && member.hasShip && !member.flying)
+                    {
+                        var shipAt = game.ScenePosition(member, ship: true);
+                        Mark(shipAt, member.name + " · SHIP", Distance(Vector3.Distance(eye, shipAt)), Ink, guide: true, teammate: true);
+                    }
+                    if (charting) Mark(game.ScenePosition(member), member.flying ? member.Label + " · SHIP" : member.Label, bodyName, Accent, guide: true, teammate: true);
+                }
+            }
+            partyRoster.enabled = !string.IsNullOrEmpty(partyRoster.text);
             bool inSpace = player.InSpace;
             if (!game.Fall.active && !game.Paused && !game.Dead && !hermit.Talking && !game.ShowControls && !game.Buried && !(player.SystemView && game.MapPage != 0))
             {
@@ -982,8 +1037,8 @@ namespace Infinigame
                 else if (charting && outpost.World == system.Reference && outpost.OuterLeft == 0 && game.Stage < Campaign.Citadel)
                     Mark(ground + (Vector3)(game.Goal ?? outpost.Position), game.Stage == Campaign.FirstBurrow && outpost.Rooms != null && !outpost.Rooms.walls.Last().broken && math.distance(player.Position, outpost.Place(outpost.Rooms.entrance)) < 15 ? $"{DeviceControls.Fire} · PUNCH HERE" : player.flying && outpost.Shield.active ? "MISSION · LAND OUTSIDE THE SHIELD" : outpost.Entering ? "MISSION · BURROW ENTRANCE" : "MISSION · FOLLOW THE TUNNEL", Distance(math.distance(player.Position, game.Goal ?? outpost.Position)), Accent, false, -1, true);
                 float3 walker = player.walker.position;
-                if ((charting && (player.Has(Gear.Ship) || player.captive || game.Stage == Campaign.Recovery) || game.Tutorial.PointingAtShip) && !player.flying && math.distance(walker, player.ship.position) > 25f)
-                    Mark(player.ship.position - system.Anchor, player.ShipOverhead ? "YOUR SHIP · IN ORBIT" : "SHIP", Distance(math.distance(walker, player.ship.position)), Ink, false, -1, true);
+                if ((charting && (player.Has(Gear.Ship) || player.captive || game.Stage == Campaign.Recovery) || game.Tutorial.PointingAtShip) && !player.flying && (game.InParty || math.distance(walker, player.ship.position) > 25f))
+                    Mark(player.ship.position - system.Anchor, game.InParty ? game.PilotName + (player.ShipOverhead ? " · SHIP IN ORBIT" : " · SHIP") : player.ShipOverhead ? "YOUR SHIP · IN ORBIT" : "SHIP", Distance(math.distance(walker, player.ship.position)), Ink, false, -1, true);
                 // the hermit's fire, while he is still at it: the way to it is shown until he has been met
                 float camp = math.distance(player.Position, hermit.Position);
                 if (charting && !hermit.Aboard && system.Reference == SolarSystemDescriptor.Home && camp > 5f && (camp < 1500f || planetView))
@@ -1021,7 +1076,7 @@ namespace Infinigame
             // of is the body a mark stands for, which cannot hide itself. A guide leads the way and so is never
             // lost: with a world in the way it stands in the sky over the way there, and with its place out of
             // view it waits at the edge of the screen nearest it.
-            void Mark(Vector3 world, string name, string detail, Color colour, bool boxed = false, int of = -1, bool guide = false, float health = -1)
+            void Mark(Vector3 world, string name, string detail, Color colour, bool boxed = false, int of = -1, bool guide = false, float health = -1, bool teammate = false)
             {
                 Vector3 to = world - eye;
                 // not through a world, the one underfoot or any other that stands in the way: only the maps see through them
@@ -1056,7 +1111,7 @@ namespace Infinigame
                 }
                 bool astern = screen.z <= 0.01f, beyond = astern || Mathf.Abs(at.x - middle.x) > middle.x - Edge || Mathf.Abs(at.y - middle.y) > middle.y - Edge;
                 bool mission = guide && (name.StartsWith("MISSION", StringComparison.Ordinal) || game.Stage == Campaign.Recovery || game.Stage == Campaign.Stranger);
-                bool spatial = DeviceControls.VR && !player.SystemView && !(mission && (beyond || hidden));
+                bool spatial = DeviceControls.VR && !player.SystemView && !((mission || teammate) && (beyond || hidden));
                 if (used == markers.Length || (hidden || astern) && (!guide || spatial)) return;
                 var marker = markers[used++];
                 marker.at.gameObject.SetActive(true);
