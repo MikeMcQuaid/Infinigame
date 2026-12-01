@@ -101,6 +101,6 @@ For a stall that the summary cannot explain, use Xcode **Product > Profile** on 
 
 ## Automated distribution
 
-[CI.md](CI.md) documents the shared GitHub Actions builds, release workflow, required Unity/Apple secrets and TestFlight setup. Pushes to `main` publish the Windows, Steam Deck and Mac ZIPs, each rooted at `Infinigame/`. The Mac download uses a copy of the TestFlight archive and stays available if Apple rejects the upload. The root `Infinigame.xcodeproj` symlink opens the generated mobile project after a local iOS export.
+[CI.md](CI.md) documents the shared GitHub Actions builds, release workflow, required Unity/Apple secrets and TestFlight setup. Every successful push to `main` publishes the Windows, Steam Deck and Mac ZIPs, each rooted at `Infinigame/`. The Mac download uses a copy of the TestFlight archive and stays available if Apple rejects the upload. The root `Infinigame.xcodeproj` symlink opens the generated mobile project after a local iOS export.
 
 In **Settings > Difficulty**, choose Creative, Easy, Normal, Hard or Realistic. Normal uses the original damage values. Creative lets the suit and hull take damage down to one point and one hit defeats an exposed enemy. Realistic quadruples damage in both directions. Choose a difficulty when creating a slot. Changing it during play updates that expedition. Older saves inherit the previous device setting.

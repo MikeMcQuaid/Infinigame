@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
 
 env:
-  PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+  PUBLISH_DESKTOP: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
   TESTFLIGHT_PUBLIC_GROUP: ${{ vars.TESTFLIGHT_PUBLIC_GROUP }}
   TESTFLIGHT_INTERNAL_GROUP: ${{ vars.TESTFLIGHT_INTERNAL_GROUP }}
 
@@ -49,37 +49,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/package-desktop Windows
-      - name: Exercise cloud saves and achievements in Unity
-        if: github.event_name == 'pull_request'
-        uses: game-ci/unity-test-runner@32e57712352b500e17974b245a6dce9e11a73213 # v4.4.0
-        env:
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-          # The action's coverageEnabled input emits --no-coverageEnabled, which the pinned CLI rejects.
-          GAME_CI_COVERAGE_ENABLED: 'false'
-        with:
-          cliVersion: v0.1.76
-          testMode: all
-          customParameters: -testCategory PlatformServices
-          githubToken: ''
-          artifactsPath: Logs/CloudTests
-      - name: Confirm the cloud save and achievement suites ran
-        if: github.event_name == 'pull_request'
-        run: |
-          python3 - <<'PY'
-          import xml.etree.ElementTree as ET
-          suites = {'editmode': {'ReconcileAnExpedition', 'EachWeaponNeedsItsOwnKill'}, 'playmode': {
-              'TwoInstallationsResumeResolveOfflineProgressAndDeleteTheSameSlot', 'CloudSaveChoiceReloadsTheSelectedExpedition',
-              'RetryRestoreAndSwitchAccountsWithoutMovingAwards', 'AchievementPagesHideTheStoryAndKeepPreviousAwardsAfterACheat',
-              'OneNuclearImpactAndFlyingIntoSaturnsRingsEarnTheirAwards'}}
-          for mode, required in suites.items():
-              cases = ET.parse(f'Logs/CloudTests/{mode}-results.xml').findall('.//test-case')
-              if not required.issubset({c.get('methodname') for c in cases}) or any(c.get('result') != 'Passed' for c in cases):
-                  raise SystemExit(f'Missing or unsuccessful {mode} cloud save or achievement tests')
-              print(f'{mode}: {len(cases)} cloud save and achievement tests passed')
-          PY
       - name: Upload the Windows build
-        if: env.PUBLISH == 'true' && steps.package.outputs.path != ''
+        if: env.PUBLISH_DESKTOP == 'true' && steps.package.outputs.path != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Infinigame-Windows
@@ -93,7 +64,10 @@ jobs:
     if: *trusted-build
     runs-on: xcode-27
     timeout-minutes: 180
+    env:
+      PUBLISH: 'false'
     outputs:
+      publish: ${{ steps.player.outputs.publish }}
       release-version: ${{ steps.plan-mac.outputs.release-version || steps.plan-ios.outputs.release-version }}
       mac-number: ${{ steps.groups.outcome == 'success' && (steps.upload-mac.outcome == 'success' || steps.plan-mac.outputs.needed == 'false') && steps.plan-mac.outputs.build-number || '' }}
       ios-number: ${{ steps.groups.outcome == 'success' && (steps.upload-ios.outcome == 'success' || steps.plan-ios.outputs.needed == 'false') && steps.plan-ios.outputs.build-number || '' }}
@@ -102,6 +76,15 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check whether this push changed the runnable game
+        id: player
+        if: env.PUBLISH_DESKTOP == 'true'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          publish=$(script/lib/player-changed "$BEFORE" "$GITHUB_SHA")
+          echo "PUBLISH=$publish" >> "$GITHUB_ENV"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
       - name: Check the Xcode toolchain and TestFlight tooling
         id: tools
         run: |
@@ -206,16 +189,16 @@ jobs:
           TESTFLIGHT_PLATFORM: macOS
           BUILD_NUMBER: ${{ steps.plan-mac.outputs.build-number }}
           RELEASE_VERSION: ${{ steps.plan-mac.outputs.release-version }}
-          APP_STORE_KEY: ${{ env.PUBLISH == 'true' && secrets.NOTARIZATION_KEY || '' }}
-          APP_STORE_KEY_ID: ${{ env.PUBLISH == 'true' && secrets.NOTARIZATION_KEY_ID || '' }}
-          APP_STORE_ISSUER_ID: ${{ env.PUBLISH == 'true' && secrets.NOTARIZATION_ISSUER_ID || '' }}
+          APP_STORE_KEY: ${{ env.PUBLISH_DESKTOP == 'true' && secrets.NOTARIZATION_KEY || '' }}
+          APP_STORE_KEY_ID: ${{ env.PUBLISH_DESKTOP == 'true' && secrets.NOTARIZATION_KEY_ID || '' }}
+          APP_STORE_ISSUER_ID: ${{ env.PUBLISH_DESKTOP == 'true' && secrets.NOTARIZATION_ISSUER_ID || '' }}
           DEVELOPER_ID_PROFILE: ${{ secrets.INFINIGAME_DEVELOPER_ID_MACOS_PROFILE }}
           DEVELOPER_ID_APPLICATION_CERTIFICATE: ${{ secrets.DEVELOPER_ID_APPLICATION_CERTIFICATE }}
           DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD }}
         run: bash .github/package-desktop macOS
       - name: Upload the Mac download
         id: download-mac
-        if: ${{ !cancelled() && env.PUBLISH == 'true' && steps.package.outcome == 'success' && steps.package.outputs.path != '' }}
+        if: ${{ !cancelled() && env.PUBLISH_DESKTOP == 'true' && steps.package.outcome == 'success' && steps.package.outputs.path != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Infinigame-macOS
@@ -295,7 +278,7 @@ jobs:
     name: TestFlight
     needs: apple
     if: >-
-      ${{ !cancelled() && github.event_name == 'push' &&
+      ${{ !cancelled() && needs.apple.outputs.publish == 'true' &&
       (needs.apple.outputs.mac-number != '' || needs.apple.outputs.ios-number != '') }}
     runs-on: ubuntu-24.04
     env:

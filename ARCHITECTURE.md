@@ -108,7 +108,7 @@ A save slot is one small JSON file (`Game.Save`): the system's seed, the depth, 
 
 ## TestFlight distribution
 
-Pushes to `main` build the project version for iPhone and iPad and for native Apple silicon Mac. Each platform uploads one build eligible for internal and external testing. The workflow serialises pushes and saves each platform's release version, build number, commit and run before signing. Build numbers start at the commit count and increase beyond Apple's upload history and earlier reservations. A rerun recovers the saved identity and checks whether Apple received it before building again.
+Game changes on `main` build the project version for iPhone and iPad and for native Apple silicon Mac. Each platform uploads one build eligible for internal and external testing. The workflow serialises pushes and saves each platform's release version, build number, commit and run before signing. Build numbers start at the commit count and increase beyond Apple's upload history and earlier reservations. A rerun recovers the saved identity and checks whether Apple received it before building again.
 
 The Apple job signs and validates both platform archives on one Mac. A Linux job waits up to 20 minutes per build for processing, assigns the internal group if needed and submits ready builds for external review using **What to Test** from `TESTFLIGHT.md`. A distribution failure fails the push workflow and can be retried on that run. Apple controls when public testers receive a build. [CI.md](CI.md)
 
@@ -152,7 +152,7 @@ Machine prefabs share imported meshes, with separate articulated joints driven b
 | `script/editor` | Opens the game in the Unity editor, on the game scene. Press Play. |
 | `script/play` | Plays the game as a standalone app, building it first if the project has changed or the last build has no Burst-compiled code. The game's log goes to `Logs/Player.log` and its frame rate to `Logs/frames.log`. |
 | `script/package macOS` | Packages existing output; also accepts `Windows` or `iOS`. |
-| `script/testflight --dry-run` | Checks signing of an existing iOS export or a native Mac export with `TESTFLIGHT_PLATFORM=macOS`. GitHub Actions distributes internal and public betas on pushes to `main`. See [CI.md](CI.md). |
+| `script/testflight --dry-run` | Checks signing of an existing iOS export or a native Mac export with `TESTFLIGHT_PLATFORM=macOS`. GitHub Actions distributes internal and public betas when game changes reach `main`. See [CI.md](CI.md). |
 | `script/bake-assets` | Rebuilds the model, texture and sound libraries. Add `surfaces` to refresh the artwork alone. |
 | `script/build-number` | Prints the Git commit count used for macOS and iOS builds. |
 | `script/build-ios` | Exports `Build/iOS`, then compiles and links the device app with Xcode. Reuses the existing signing team and prints installation steps. |

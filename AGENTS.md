@@ -12,6 +12,8 @@ The development commands are listed in `ARCHITECTURE.md`. The ones used while ch
 | `script/test --unity` | EditMode and PlayMode tests inside Unity. About ten minutes. Add `-testFilter 'NameA\|NameB'` to run a few. |
 | `script/test --unity -testFilter CapturesScreenshots` | The screenshot tour: writes `Logs/Screenshots/*.png`. Look at the pictures to judge anything visual, and copy the ones the README shows into `docs/`. |
 
+Run Unity tests locally. CI builds and validates the players.
+
 New tooling goes in `script/`, following [scripts to rule them all](https://github.com/github/scripts-to-rule-them-all).
 
 ## Rules of the project

@@ -1,0 +1,22 @@
+#!/bin/bash
+# Compare the whole push, including removed files and both ends of renames.
+set -euo pipefail
+base=$1
+tip=$2
+if [[ "$base" =~ ^0+$ ]]; then base=$(git hash-object -t tree --stdin </dev/null); fi
+changed_paths() { git diff --name-only --no-renames "$base" "$tip" -- "$@"; }
+changes=$(changed_paths \
+  Assets Packages ProjectSettings STORY.md MISSIONS.md FACTIONS.md COLONIES.md \
+  ThirdParty/Festival/bridge.c 'ThirdParty/Festival/*.tar.gz' script/build-speech \
+  script/lib/windows-launcher.c script/lib/windows-cc script/lib/windows-icon script/lib/mac-icon \
+  .github/iOS.entitlements .github/macOS.entitlements \
+  ':(exclude,glob)Assets/**/*.md' ':(exclude,glob)Assets/**/*.md.meta' ':(exclude,glob)Packages/**/*.md' \
+  ':(exclude,glob)Assets/**/Tests/**' ':(exclude,glob)Assets/**/Tests.meta' \
+  ':(exclude,glob)Assets/**/Editor/**' ':(exclude,glob)Assets/**/Editor.meta' \
+  ':(exclude)ProjectSettings/EditorSettings.asset' ':(exclude)ProjectSettings/PackageManagerSettings.asset' \
+  ':(exclude)ProjectSettings/SceneTemplateSettings.json' ':(exclude)ProjectSettings/ProjectAuditorSettings.asset' \
+  ':(exclude)ProjectSettings/VersionControlSettings.asset')
+# These editor hooks run during player builds or import content that ships.
+hooks=$(changed_paths Assets/Infinigame/Editor/{ContentImport,EditorTools,Platforms,SurfaceImport,VoiceBuild}.cs{,.meta} \
+  Assets/Infinigame/Editor/Infinigame.Editor.asmdef{,.meta})
+if [[ -n "$changes$hooks" ]]; then echo true; else echo false; fi
