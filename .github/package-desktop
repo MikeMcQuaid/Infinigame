@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-if [[ "$PUBLISH" != true ]]; then
+if [[ "$PUBLISH_DESKTOP" != true ]]; then
   if [[ "$1" == macOS ]]; then exec script/testflight --sign-download; fi
   exec script/package "$@"
 fi
@@ -10,7 +10,7 @@ name="Infinigame-$1"
 version=$(awk '/^  bundleVersion:/ {print $2}' ProjectSettings/ProjectSettings.asset)
 build=$(script/build-number)
 echo "[$name $version (build $build)](https://nightly.link/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/$name.zip)" >> "$GITHUB_STEP_SUMMARY"
-if [[ "$1" == macOS ]]; then
+if [[ "$1" == macOS && "${PUBLISH:-false}" == true ]]; then
   echo "Corresponding macOS TestFlight build: $version ($BUILD_NUMBER)." >> "$GITHUB_STEP_SUMMARY"
 fi
 

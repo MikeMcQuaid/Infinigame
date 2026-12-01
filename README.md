@@ -42,4 +42,4 @@ The robot can guide you through the whole game offline. Connect an optional lang
 
 Infinigame is vibed by Mike McQuaid.
 
-Mike used LLMs to write all the code. He used AI tools to develop the concept art. The soundtrack includes AI-generated music made with Suno. The screenshots on this page were captured in the game.
+Mike used LLMs to write all the code. He used AI tools to develop the concept art. The soundtrack includes AI-generated music made with Suno. The screenshots on this page were captured in the game

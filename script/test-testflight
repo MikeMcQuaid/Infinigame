@@ -5,8 +5,8 @@ cd "$(dirname "$0")/.."
 ruby -ryaml <<'WORKFLOW'
 workflow = YAML.safe_load(File.read('.github/workflows/release.yml'), aliases: true)
 events = workflow['on'] || workflow.fetch(true)
-abort 'Use the same platform jobs for PRs, main pushes and manual checks' unless
-  events.dig('pull_request', 'branches') == ['main'] && events.dig('push', 'branches') == ['main'] &&
+abort 'Run CI on every pull request, main push and manual check' unless
+  %w[pull_request push].all? { |event| events.fetch(event) == { 'branches' => ['main'] } } &&
   events.key?('workflow_dispatch')
 abort 'CI must not run on a schedule' if events.key?('schedule')
 jobs = workflow.fetch('jobs')
@@ -17,9 +17,14 @@ abort 'Share one Xcode 27 runner between macOS and iOS' unless mac['runs-on'] ==
   abort "#{id} must run independently and skip fork PRs" unless !platform.key?('needs') &&
     platform.fetch('if') == "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
 end
-abort 'Only a push to main may publish builds' unless workflow.dig('env', 'PUBLISH') ==
+abort 'Only a push to main may publish builds' unless workflow.dig('env', 'PUBLISH_DESKTOP') ==
   "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}"
 steps = mac.fetch('steps')
+gate = steps.find { |s| s['id'] == 'player' }
+abort 'Only compare player inputs for store publication on main pushes' unless
+  mac.dig('env', 'PUBLISH') == 'false' && gate && gate['if'] == "env.PUBLISH_DESKTOP == 'true'" &&
+  gate.dig('env', 'BEFORE') == '${{ github.event.before }}' && gate['run'].include?('script/lib/player-changed "$BEFORE" "$GITHUB_SHA"') &&
+  mac.dig('outputs', 'publish') == '${{ steps.player.outputs.publish }}'
 check = steps.find { |s| s['run'] == 'script/game-center --check' }
 register = steps.find { |s| s['run'] == 'script/game-center --register' }
 abort 'Check the Game Center catalogue with Apple on trusted PRs and gate registration on main pushes' unless
@@ -32,10 +37,9 @@ install = prepare.find { |s| s.dig('env', 'EDITOR_REVISION') }.fetch('run')
 abort 'Cold Apple runners need the standalone Unity CLI to install both pinned modules' unless
   install.include?('unity install "$EDITOR_VERSION" --changeset "$EDITOR_REVISION"') &&
   install.include?('--module mac-il2cpp ios') && install.include?('--accept-eula')
-cloud = jobs.fetch('windows').fetch('steps').find { |s| s['uses'].to_s.start_with?('game-ci/unity-test-runner@') }
-abort 'Run both cloud suites with the supported GameCI coverage setting' unless
-  cloud.dig('with', 'testMode') == 'all' && cloud.dig('with', 'customParameters') == '-testCategory PlatformServices' &&
-  !cloud.fetch('with').key?('coverageEnabled') && cloud.dig('env', 'GAME_CI_COVERAGE_ENABLED') == 'false'
+abort 'Run Unity tests locally' if jobs.values.flat_map { |job| job.fetch('steps') }.any? { |step|
+  step['uses'].to_s.start_with?('game-ci/unity-test-runner@') || step['run'].to_s.match?(%r{script/test(?:\s|$)|-runTests}i)
+}
 by_id = steps.select { |s| s['id'] }.to_h { |s| [s['id'], s] }
 targets = %w[mac ios]
 targets.each do |target|
@@ -55,7 +59,7 @@ abort 'Keep a downloadable Mac build when Apple validation fails' unless by_id.f
   steps.any? { |s| s.dig('with', 'name') == 'Infinigame-macOS' && s.fetch('if').include?("steps.package.outcome == 'success'") }
 windows = jobs.dig('windows', 'steps').select { |s| s['uses'].to_s.start_with?('actions/upload-artifact@') }
 abort 'Only publish merged Windows builds' unless windows.map { |s| s.dig('with', 'name') }.sort == %w[Infinigame-Windows] &&
-  windows.all? { |s| s['if'] == "env.PUBLISH == 'true' && steps.package.outputs.path != ''" }
+  windows.all? { |s| s['if'] == "env.PUBLISH_DESKTOP == 'true' && steps.package.outputs.path != ''" }
 abort 'Keep both desktop downloads immutable for 90 days' unless (windows + [by_id.fetch('download-mac')]).all? { |s|
   s.fetch('if').include?("steps.package.outputs.path != ''") && s.dig('with', 'path') == '${{ steps.package.outputs.path }}' &&
     s.dig('with', 'retention-days') == 90 && !s.dig('with', 'overwrite')
@@ -68,13 +72,14 @@ abort 'Trusted PRs must sign the Mac download with Developer ID' unless
     by_id.fetch('package').dig('env', name) == "${{ secrets.#{name} }}"
   }
 abort 'Only main may submit the Mac download for notarisation or publish it' unless
-  by_id.fetch('package').dig('env', 'APP_STORE_KEY') == "${{ env.PUBLISH == 'true' && secrets.NOTARIZATION_KEY || '' }}" &&
-  by_id.fetch('download-mac').fetch('if').include?("env.PUBLISH == 'true'")
+  %w[KEY KEY_ID ISSUER_ID].all? { |key| by_id.fetch('package').dig('env', "APP_STORE_#{key}") ==
+    "${{ env.PUBLISH_DESKTOP == 'true' && secrets.NOTARIZATION_#{key} || '' }}" } &&
+  by_id.fetch('download-mac').fetch('if').include?("env.PUBLISH_DESKTOP == 'true'")
 dist = jobs.fetch('distribute')
 abort 'Only hand recovered builds to distribution after checking the tester groups' unless
   targets.all? { |target| mac.fetch('outputs').fetch("#{target}-number").include?("steps.groups.outcome == 'success'") }
 abort 'Distribute uploaded builds on Linux on main pushes' unless dist['runs-on'] == 'ubuntu-24.04' &&
-  dist['needs'] == 'apple' && dist['if'].include?("github.event_name == 'push'") &&
+  dist['needs'] == 'apple' && dist['if'].include?("needs.apple.outputs.publish == 'true'") &&
   dist.fetch('steps').select { |step| step.key?('run') }.map { |step| step['run'] } == ['ruby .github/testflight.rb public'] * 2
 puts 'TestFlight workflow checks passed'
 WORKFLOW
@@ -93,7 +98,7 @@ touch "$scratch/Build/iOS/Unity-iPhone.xcodeproj/project.pbxproj"
 plutil -create xml1 "$scratch/Build/iOS/Info.plist"
 /usr/libexec/PlistBuddy -c 'Add :CFBundleVersion string 1.1' -c 'Add :CFBundleShortVersionString string 0.1.0' "$scratch/Build/iOS/Info.plist"
 (
-  cp script/build-number "$scratch/script/"
+  cp script/build-number script/lib/player-changed "$scratch/script/"
   cd "$scratch"
   unset GITHUB_REF
   git init -q -b main
@@ -113,6 +118,31 @@ plutil -create xml1 "$scratch/Build/iOS/Info.plist"
   [ "$(GITHUB_REF=refs/pull/1/merge script/build-number)" = 2 ]
   git checkout -q --detach main^
   [ "$(script/build-number)" = 1 ]
+  base=$(git rev-parse HEAD)
+  for file in MULTIPLAYER.md Assets/README.md Assets/README.md.meta .github/workflows/release.yml Assets/Infinigame/Tests/EditMode/Rules.cs \
+    Assets/Infinigame/Editor/ModelWorkshop.cs ArtSource/model.png script/test ProjectSettings/EditorSettings.asset; do
+    mkdir -p "$(dirname "$file")"
+    touch "$file"
+    git add -- "$file"
+  done
+  git commit -qm 'Checks and authoring tools'
+  [[ $(script/player-changed "$base" HEAD) == false ]]
+  for file in Assets/Infinigame/Runtime/Game.cs Assets/Infinigame/Resources/model.asset Assets/Plugins/iOS/Game.mm \
+    Packages/manifest.json ProjectSettings/ProjectSettings.asset Assets/Infinigame/Editor/VoiceBuild.cs \
+    STORY.md MISSIONS.md FACTIONS.md COLONIES.md .github/macOS.entitlements script/lib/windows-launcher.c; do
+    mkdir -p "$(dirname "$file")"
+    touch "$file"
+    git add -- "$file"
+    git commit -qm "$file"
+    [[ $(script/player-changed HEAD^ HEAD) == true ]]
+  done
+  git mv MISSIONS.md developer-notes.md
+  git commit -qm 'Move text out of the game'
+  [[ $(script/player-changed HEAD^ HEAD) == true ]]
+  git commit -q --allow-empty -m 'No game changes'
+  [[ $(script/player-changed HEAD^ HEAD) == false ]]
+  [[ $(script/player-changed "$base" HEAD) == true ]]
+  if script/player-changed missing-revision HEAD >/dev/null 2>&1; then exit 1; fi
 )
 # The fixtures exercise iOS first, even in the macOS workflow job.
 unset TESTFLIGHT_PLATFORM APP_STORE_PROFILE
@@ -493,7 +523,7 @@ unzip -Z1 "$scratch/Build/Infinigame-macOS.zip" | grep -Fx 'Infinigame/Infinigam
 (
   cd "$scratch"
   unset APP_STORE_KEY APP_STORE_KEY_ID APP_STORE_ISSUER_ID
-  export PUBLISH=false TESTFLIGHT_PLATFORM=macOS GITHUB_OUTPUT="$scratch/pr-output"
+  export PUBLISH_DESKTOP=false PUBLISH=false TESTFLIGHT_PLATFORM=macOS GITHUB_OUTPUT="$scratch/pr-output"
   export DEVELOPER_ID_APPLICATION_CERTIFICATE=dGVzdA== DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD=password
   rm Build/Infinigame-macOS.zip notary-calls
   if TESTFLIGHT_TEST_FAILURE=nested bash .github/package-desktop macOS > run.log 2>&1; then
@@ -506,6 +536,19 @@ unzip -Z1 "$scratch/Build/Infinigame-macOS.zip" | grep -Fx 'Infinigame/Infinigam
   if grep -Eq '/ticket$' pr-contents; then exit 1; fi
   grep -Fqx 'Infinigame/Infinigame.app/Contents/embedded.provisionprofile' pr-contents
   [[ ! -e notary-calls && ! -s "$GITHUB_OUTPUT" ]]
+)
+(
+  cd "$scratch"
+  export PUBLISH_DESKTOP=true PUBLISH=false TESTFLIGHT_PLATFORM=macOS TESTFLIGHT_TEST_FAILURE=none
+  export GITHUB_REPOSITORY=owner/game GITHUB_RUN_ID=42 GITHUB_RUN_ATTEMPT=1
+  export GITHUB_STEP_SUMMARY="$scratch/desktop-summary" GITHUB_OUTPUT="$scratch/desktop-output"
+  export DEVELOPER_ID_APPLICATION_CERTIFICATE=dGVzdA== DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD=password
+  echo '  bundleVersion: 1.2.3' > ProjectSettings/ProjectSettings.asset
+  bash .github/package-desktop macOS > run.log 2>&1 || { cat run.log; exit 1; }
+  zip=$(sed -n 's/^path=//p' "$GITHUB_OUTPUT")
+  unzip -tqq "$zip" Infinigame/Infinigame.app/Contents/ticket
+  grep -q 'Infinigame-macOS.zip' "$GITHUB_STEP_SUMMARY"
+  if grep -q TestFlight "$GITHUB_STEP_SUMMARY"; then exit 1; fi
 )
 echo 'TestFlight signing cleanup tests passed'
 
