@@ -12,7 +12,7 @@
   <true/>
   <key>com.apple.security.network.client</key>
   <true/>
-  <!-- Browser sign-in receives its callback on loopback. -->
+  <!-- Nearby expeditions listen on the LAN and browser sign-in listens on loopback. -->
   <key>com.apple.security.network.server</key>
   <true/>
   <key>com.apple.security.device.microphone</key>

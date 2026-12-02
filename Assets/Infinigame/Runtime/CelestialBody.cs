@@ -135,7 +135,8 @@ namespace Infinigame
 
         public void SealBurrow(Burrow burrow)
         {
-            Descriptor.burrows = Descriptor.burrows.Append(burrow).ToArray();
+            if (!Descriptor.burrows.Any(existing => math.distancesq(existing.origin, burrow.origin) < 1))
+                Descriptor.burrows = Descriptor.burrows.Append(burrow).ToArray();
             if (water == null) return;
             var frames = new Matrix4x4[8];
             for (int i = 0; i < math.min(8, Descriptor.burrows.Length); i++)
@@ -284,6 +285,16 @@ namespace Infinigame
             }
             RefreshGround(after[^1], true);
             return true;
+        }
+
+        public void RestoreGround(Blast[] marks)
+        {
+            if (marks == null) return;
+            var old = Descriptor.blasts;
+            Descriptor.blasts = marks;
+            Descriptor.craters = Array.ConvertAll(marks, mark => mark.crater);
+            foreach (var mark in old) if (Array.IndexOf(marks, mark) < 0) RefreshGround(mark, false);
+            foreach (var mark in marks) if (Array.IndexOf(old, mark) < 0) RefreshGround(mark, true);
         }
 
         void RefreshGround(Blast left, bool damage)

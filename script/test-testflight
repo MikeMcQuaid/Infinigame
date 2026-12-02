@@ -119,7 +119,7 @@ plutil -create xml1 "$scratch/Build/iOS/Info.plist"
   git checkout -q --detach main^
   [ "$(script/build-number)" = 1 ]
   base=$(git rev-parse HEAD)
-  for file in MULTIPLAYER.md Assets/README.md Assets/README.md.meta .github/workflows/release.yml Assets/Infinigame/Tests/EditMode/Rules.cs \
+  for file in ARCHITECTURE.md Assets/README.md Assets/README.md.meta .github/workflows/release.yml Assets/Infinigame/Tests/EditMode/Rules.cs \
     Assets/Infinigame/Editor/ModelWorkshop.cs ArtSource/model.png script/test ProjectSettings/EditorSettings.asset; do
     mkdir -p "$(dirname "$file")"
     touch "$file"

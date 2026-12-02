@@ -16,6 +16,7 @@ namespace Infinigame
         public string Name { get; private set; }
         // Where the hermit stands, relative to the home world's centre.
         public float3 Position { get; private set; }
+        public float3 Facing => camp.localRotation * Vector3.forward;
         public bool Talking { get; private set; }
         // Waiting for the hermit to answer.
         public bool Thinking { get; private set; }
@@ -89,7 +90,7 @@ namespace Infinigame
         void Update()
         {
             if (figure == null) return;
-            movement.look = game.Tutorial.PointingAtShip ? game.Player.Seat : Camera.main.transform;
+            movement.look = game.Tutorial.PointingAtShip ? game.Player.Seat : game.Visiting && game.Stage <= Campaign.Stranger ? game.HostFigure : Camera.main.transform;
             if (repair == null)
             {
                 repair = new GameObject("Suit repair beam").AddComponent<LineRenderer>();
@@ -158,9 +159,13 @@ namespace Infinigame
             float3 middle = math.normalize(exit + facing * (distance * 0.5f));
             // Keep both sets of feet on one clear shelf at the rim.
             game.System.Bodies[game.System.Reference].Tunnel(middle * math.max(math.length(exit), body.SeaRadius + 1), distance);
-            Position = up * (body.GroundRadius(up) + 0.04f);
-            camp.localPosition = Position;
-            camp.localRotation = Quaternion.LookRotation(-facing, up);
+            PlaceRescue(up * (body.GroundRadius(up) + 0.04f), -facing);
+        }
+        public void PlaceRescue(float3 at, float3 forward)
+        {
+            Position = at;
+            camp.localPosition = at;
+            camp.localRotation = quaternion.LookRotationSafe(forward, math.normalizesafe(at));
         }
 
         public void Greet(bool briefing = true)

@@ -38,6 +38,28 @@ namespace Infinigame
             public float3 position, velocity, beamEnd;
             public float health = 70, age, fire;
         }
+        [Serializable] public struct Ally { public bool ship; public float3 at; public Quaternion rotation; }
+        readonly List<(bool ship, Transform model)> visitingUnits = new List<(bool, Transform)>();
+        public float CollapseTime => collapse;
+        public Ally[] VisibleAllies() => units.Where(u => u.model != null && u.model.gameObject.activeSelf).Select(u => new Ally { ship = u.ship, at = u.position, rotation = u.model.rotation }).ToArray();
+        public void ShowParty(Ally[] allies, float time)
+        {
+            collapse = time;
+            int count = allies?.Length ?? 0;
+            for (int i = visitingUnits.Count - 1; i >= count; i--) { Destroy(visitingUnits[i].model.gameObject); visitingUnits.RemoveAt(i); }
+            for (int i = 0; i < count; i++)
+            {
+                var ally = allies[i];
+                if (i == visitingUnits.Count || ally.ship != visitingUnits[i].ship)
+                {
+                    var model = ally.ship ? Models.Ship() : Models.Robot();
+                    model.SetParent(transform, false);
+                    if (i == visitingUnits.Count) visitingUnits.Add((ally.ship, model));
+                    else { Destroy(visitingUnits[i].model.gameObject); visitingUnits[i] = (ally.ship, model); }
+                }
+                visitingUnits[i].model.SetPositionAndRotation(ally.at - game.System.Anchor, ally.rotation);
+            }
+        }
         readonly List<Unit> units = new List<Unit>();
         Front PackFactory => Local.factory && Local.dogs >= 1 ? Local
             : game.Presence.fronts.Find(front => front.world == game.System.Reference && front.factory && front.dogs >= 1)
@@ -102,6 +124,7 @@ namespace Infinigame
             bool rebuilt = worlds != game.System.Descriptor;
             if (rebuilt)
             {
+                ShowParty(null, 0);
                 worlds = game.System.Descriptor;
                 deployed = collapse = 0; falling = false; next = null;
                 if (hole != null) Destroy(hole.gameObject);
@@ -177,7 +200,7 @@ namespace Infinigame
                 return JointSite(site) ? "Build shipyard" : "Build robodog factory";
             }
         }
-        public string Construction => CanBuild(2) ? "Build moon engines" : BuildLabel;
+        public string Construction => game.Visiting ? "Only the host can build here" : CanBuild(2) ? "Build moon engines" : BuildLabel;
         public bool VisibleBuild(int choice) => choice == 0 || choice == 2 && game.Stage >= Campaign.Won;
         public bool CanBuild(int choice)
         {
@@ -194,6 +217,7 @@ namespace Infinigame
         }
         public string FactoryHint(int choice)
         {
+            if (game.Visiting) return "THE HOST CHOOSES WHERE TO BUILD";
             var front = BuildFront;
             return choice == 0 && JointSite(front) && front.factory && !front.shipyard && !CanBuild(0) ? "APPROACH THIS FACTORY TO ADD ITS SHIPYARD"
                 : choice == 0 && JointSite(front) && (front.factory || CanBuild(0)) ? (front.shipyard ? "THIS FACTORY BUILDS ROBODOGS AND SHIPS" : front.factory ? "UPGRADE THIS REGIONAL FACTORY TO BUILD SHIPS HERE" : "BUILD HERE TO ASSEMBLE BOTH ROBODOGS AND SHIPS")
@@ -207,6 +231,7 @@ namespace Infinigame
         }
         public void BuildFactory(int choice)
         {
+            if (game.Visiting) { game.Notify("ONLY THE HOST CAN BUILD HERE"); return; }
             var front = BuildFront;
             if (choice == 2)
             {
@@ -226,9 +251,9 @@ namespace Infinigame
             var body = game.System.ReferenceBody;
             if (body.kind != BodyKind.Rock) { game.Notify("A ROCKY WORLD IS REQUIRED"); return; }
             if (!CanBuild(choice) || !War.Build(front, choice == 1)) { game.Notify(FactoryHint(choice).Split('\n')[0]); return; }
-            if (choice == 0) game.Feats?.Record(Feat.FirstShift);
+            if (choice == 0) game.PartyObjective(Feat.FirstShift);
             if (front.world == SolarSystemDescriptor.Home && game.Presence.fronts.Count(f => f.world == front.world && f.factory) == 3)
-                game.Feats?.Record(Feat.HomeNetwork);
+                game.PartyObjective(Feat.HomeNetwork);
             if (!game.Colonies.Any(colony => colony.world == front.world && colony.region == front.region))
             {
                 float3 ahead = math.normalizesafe(game.Player.Position + game.Player.walker.forward * 12);
@@ -306,7 +331,7 @@ namespace Infinigame
                 && math.distance(game.Player.Position, game.System.ToReference(game.Fall.moon)) >= game.System.Descriptor.bodies[game.Fall.moon].radius + LaunchAltitude)
             {
                 Launch();
-                game.Feats?.Record(Feat.EngineTest);
+                game.PartyObjective(Feat.EngineTest);
                 game.Write();
             }
             if (Collapsing)
@@ -324,7 +349,7 @@ namespace Infinigame
                 if (collapse >= Moonfall.Consumption + Moonfall.Infall + Moonfall.WhiteHole && next.IsCompletedSuccessfully)
                 {
                     game.PreparedSystem = next.Result; next = null;
-                    game.Feats?.Record(Feat.DifferentSky);
+                    game.PartyObjective(Feat.DifferentSky);
                     game.NextSystem(); collapse = 0; arrival = 1;
                     var body = game.System.ReferenceBody;
                     float3 up = math.normalizesafe(game.Player.Position);
@@ -401,6 +426,20 @@ namespace Infinigame
                 kennelAssembly = 0;
             }
             DrawUnits(dt);
+            FollowMoon();
+            if (game.Fall.Finished(game.System.Clock))
+            {
+                game.Fall.destroyed = true;
+                game.System.Bodies[game.Fall.moon].gameObject.SetActive(false);
+                collapse = 0;
+                game.Sounds.Nuke();
+                game.Hermit.Remark(game.Wording("collapse"));
+                game.Write();
+            }
+            if ((saved += dt) > 15) { saved = 0; game.Write(); }
+        }
+        public void FollowMoon()
+        {
             if (game.Fall.active && !game.Fall.destroyed)
             {
                 float3 moon = game.System.ToReference(game.Fall.moon);
@@ -424,16 +463,6 @@ namespace Infinigame
                 game.Player.ship.rotation = quaternion.LookRotationSafe(math.normalize(sightline), above);
                 game.Player.ship.landed = false;
             }
-            if (game.Fall.Finished(game.System.Clock))
-            {
-                game.Fall.destroyed = true;
-                game.System.Bodies[game.Fall.moon].gameObject.SetActive(false);
-                collapse = 0;
-                game.Sounds.Nuke();
-                game.Hermit.Remark(game.Wording("collapse"));
-                game.Write();
-            }
-            if ((saved += dt) > 15) { saved = 0; game.Write(); }
         }
         float3 PackRally(float3 dog)
         {

@@ -1,6 +1,6 @@
 # Infinigame privacy policy
 
-Last updated: 30 November 2026.
+Last updated: 1 December 2026.
 
 Infinigame is developed by Mike McQuaid. This policy covers the game, including its iPhone and iPad beta. It has no developer-operated player account service, advertising or tracking analytics. Unity Analytics, Ads and cloud diagnostics are disabled. The developer does not automatically receive your saved games or conversations.
 
@@ -9,6 +9,10 @@ Infinigame is developed by Mike McQuaid. This policy covers the game, including 
 The game stores progress, world state, journal entries, companion conversations and preferences on your device. Diagnostic and performance logs may also be stored locally. These are not uploaded to the developer by the game. On iPhone, iPad and provisioned Mac builds, the three expedition saves also sync to your Apple Account’s private iCloud database. These include your progress, journal, saved companion conversations and generated expedition wording. A slot’s difficulty and look sensitivity travel with it. Model credentials, diagnostic logs and device-wide preferences stay outside the sync. Device backups follow your system and storage provider settings.
 
 Optional AI account details are kept separately from saved games. On iPhone and iPad, API keys and sign-in tokens are stored in Keychain. Desktop versions store them in a local account file and may also use provider credentials from the environment or provider command-line tools. No developer API key is bundled with the game.
+
+## Local multiplayer
+
+The game remembers your chosen player name on this device. Opening an expedition advertises its name on your local network. During play, participants see one another’s names and positions. The host’s expedition save records guest names, device-generated pilot identifiers and progress so guests can rejoin. You can change your player name in Settings.
 
 ## Game Center achievements
 
@@ -26,7 +30,7 @@ Generated replies and journal entries can be saved with your game. Provider rete
 
 Voice input is available when you connect a language model. On iPhone and iPad, the game asks permission to use the microphone and speech recognition when you use voice input. Recognition requires on-device processing; if that is unavailable, voice input cannot start. Raw microphone audio is not sent to an AI provider or the developer by the game. The resulting text is treated like a typed message and can be sent to your configured AI provider. The companion's spoken replies are synthesised locally.
 
-The game reads clipboard content when you choose **Use the key on the clipboard** to import an API key. It does not monitor the clipboard.
+The game reads clipboard content when you paste a player name or address, or import an API key using **Use the key on the clipboard**. It does not monitor the clipboard.
 
 ## TestFlight and contact
 

@@ -43,6 +43,7 @@ namespace Infinigame.Core
     public enum Scar { Char, Lava, Melt, Steam, Pad }
 
     // The mark a blast has left on a body.
+    [System.Serializable]
     public struct Blast
     {
         // a direction from the centre and a radius in metres, as in BodyDescriptor.craters

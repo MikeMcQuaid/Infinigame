@@ -27,11 +27,17 @@ namespace Infinigame
     // a time, until their citadel falls and moonfall opens the next system.
     // Dying costs only the mission in hand, which begins again. Each save slot holds a game and a
     // journal of its own, and the game opens on a title page where one is chosen.
-    public class Game : MonoBehaviour
+    public partial class Game : MonoBehaviour
     {
         [Serializable]
         class Save
         {
+            public List<GuestBook> guests;
+            public PartyCheckpoint party;
+            public string partyId;
+            public float3 homeBerth;
+            // Guests can receive the same checkpoint repeatedly. Each cheat takes effect once.
+            public int missionReset, mends, refits;
             public int version;
             public uint seed = NewSeed?.Invoke() ?? (unchecked((uint)Guid.NewGuid().GetHashCode()) | 1u);
             public Progression progression = new Progression(), checkpoint = new Progression();
@@ -72,7 +78,7 @@ namespace Infinigame
         public string AchievementTotal => $"{Achievements.Catalogue.Where((a, i) => collection.Book.Count((Feat)i) == a.target).Count()} / {Achievements.Catalogue.Length} ACHIEVEMENTS";
         readonly Queue<string> achievementNews = new Queue<string>();
         float nextCloudCheck;
-        bool AtSlotMenu => Ready && Title && Page == null && !Confirming;
+        public bool AtSlotMenu => Ready && Title && Page == null && !Confirming;
 
         public const string Settings = "Settings", Cheats = "Cheats", NewDifficulty = "Choose difficulty";
         // The rows of the settings page before those of the oracle's voices.
@@ -97,7 +103,7 @@ namespace Infinigame
             rotation *= Quaternion.Euler(FistAngles.x, mirror * FistAngles.y, mirror * FistAngles.z);
             return new Pose(grip - rotation * Vector3.forward * (PalmSetback * 0.01f), rotation);
         }
-        public Difficulty Challenge => save.difficulty;
+        public Difficulty Challenge => guest ? guestLevel : save.difficulty;
         public bool InvertShipPitch { get; private set; }
         public int MapPage { get; private set; }
         public bool MapSummary => MapPage == 1;
@@ -105,7 +111,7 @@ namespace Infinigame
         bool fromMap;
         int previousTab;
         public float MapZoom { get; private set; } = 1;
-        public static readonly string[] Menu = { "Resume", "Controls", "Expedition map", CollectionPage, Settings, Cheats, "Recentre VR", "New game", "Quit to title", "Quit to desktop" };
+        public static readonly string[] Menu = { "Resume", "Controls", "Expedition map", CollectionPage, Settings, Cheats, "Recentre VR", "New game", Nearby, "Quit to title", "Quit to desktop" };
         public static readonly string[] Confirm = { "Keep playing", "Quit" }, Over = { "Try again" };
 
         public SolarSystem System { get; private set; }
@@ -143,7 +149,7 @@ namespace Infinigame
         public Mission Mission => Campaign.Missions[math.min(save.stage, Campaign.Citadel)];
         // Still under the ground, and how many handfuls of it have been torn away.
         bool rebuildingUnderground;
-        public bool Buried => save.stage == Campaign.Buried || rebuildingUnderground;
+        public bool Buried => guest ? burial != null || arriving?.recovery?.buried == true : save.stage == Campaign.Buried || rebuildingUnderground;
         public int Dug { get; private set; }
         // What the player is about, for the HUD.
         public Colony MoonYard => FindMoonYard(System.Descriptor);
@@ -178,6 +184,9 @@ namespace Infinigame
         public string Confirmation { get; private set; } = "Quit to desktop?";
         string pending, cheatCode = "";
         int pendingSlot;
+        readonly bool[] occupiedSlots = new bool[Slots];
+        public bool DeleteSelected { get; private set; }
+        public bool CanDeleteSlot(int slot) => AtSlotMenu && (uint)slot < Slots && occupiedSlots[slot];
         public bool CheatsUnlocked { get; private set; }
         public bool GodMode { get; private set; }
         public bool Subtitles { get; private set; } = true;
@@ -227,7 +236,7 @@ namespace Infinigame
                 ? "✓ " + w.name : Player.Has(w.needs) ? "○ " + w.name : "Undiscovered"));
         }
 
-        public string[] Items => Levelling ? Enumerable.Range(0, Progression.ranks.Length)
+        public string[] Items => NearbyPage ? NearbyItems() : Levelling ? Enumerable.Range(0, Progression.ranks.Length)
             .Select(i => (upgrade == (Upgrade)i ? "•  " : "") + Progression.Preview((Upgrade)i, Player.Weapon.damage))
             .Append(upgrade.HasValue ? "Confirm upgrade" : "Select an attribute").ToArray()
             : Page == "Fleet orders" ? new[] { $"ORDERS   ·   {Escorts.order.ToString().ToUpperInvariant()}", "Back" }
@@ -249,21 +258,21 @@ namespace Infinigame
             {
                 $"DETAIL   ·   {QualitySettings.names[QualitySettings.GetQualityLevel()].ToUpperInvariant()}", $"MUSIC   ·   {(Music.Muted ? "OFF" : "ON")}",
                 $"LOOK SPEED   ·   {DesktopControls.Sensitivity:0.00}", $"FULL SCREEN   ·   {(Screen.fullScreen ? "ON" : "OFF")}", $"ROBOT VOICE   ·   {(Speech.Muted ? "OFF" : "ON")}", $"ROBOT SUBTITLES   ·   {(Subtitles ? "ON" : "OFF")}", $"SHIP STICK PITCH   ·   {(InvertShipPitch ? "INVERTED" : "NORMAL")}",
-            }.Skip(Application.isMobilePlatform ? 4 : 0).Take(DialCount).Append($"DIFFICULTY   ·   {Challenge.ToString().ToUpperInvariant()}").Concat(DeviceControls.VR ? new[] { HandAlignment, WristAlignment } : Array.Empty<string>()).Append(Writers).Append("Back").ToArray()
-            : Title ? slots.Select((label, i) => cloud?.Conflicts[i] == null ? label : $"SLOT {i + 1}   ·   CHOOSE SAVE COPY").Append(Writers).Append(CollectionPage).Concat(Enumerable.Range(0, Slots).Where(slot => File.Exists(SlotPath(slot))).Select(slot => $"Delete slot {slot + 1}")).Concat(CheatsUnlocked ? new[] { Cheats, Settings, "Quit to desktop" } : new[] { Settings, "Quit to desktop" }).Where(item => item != "Quit to desktop" || Application.platform != RuntimePlatform.IPhonePlayer).ToArray()
-            : Menu.Where(item => (item != "Quit to desktop" || Application.platform != RuntimePlatform.IPhonePlayer) && (item != Cheats || CheatsUnlocked) && (item != "Recentre VR" || DeviceControls.VR)).ToArray();
+            }.Skip(Application.isMobilePlatform ? 4 : 0).Take(DialCount).Append($"DIFFICULTY   ·   {Challenge.ToString().ToUpperInvariant()}").Concat(DeviceControls.VR ? new[] { HandAlignment, WristAlignment } : Array.Empty<string>()).Append(Writers).Append(NamePage).Append("Back").ToArray()
+            : Title ? slots.Select((label, i) => cloud?.Conflicts[i] == null ? label : $"SLOT {i + 1}   ·   CHOOSE SAVE COPY").Append(Writers).Append(CollectionPage).Append("Join multiplayer").Concat(CheatsUnlocked ? new[] { Cheats, Settings, "Quit to desktop" } : new[] { Settings, "Quit to desktop" }).Where(item => item != "Quit to desktop" || Application.platform != RuntimePlatform.IPhonePlayer).ToArray()
+            : Menu.Where(item => (!guest || item != Cheats && item != "New game") && (item != "Quit to desktop" || Application.platform != RuntimePlatform.IPhonePlayer) && (item != Cheats || CheatsUnlocked) && (item != "Recentre VR" || DeviceControls.VR)).ToArray();
         // On a voice's page: how the player stands with it and what it has been asked for so far,
         // and what the highlighted item would do.
         bool Connected(int i) => signedIn[i] == "YOUR OWN KEY" || signedIn[i]?.StartsWith("SIGNED IN") == true;
         public string Standing => Voice < 0 ? null : $"{signedIn[Voice]}{(Oracle.Enabled && Voice == Oracle.Voice && Connected(Voice) ? "   ·   IN USE" : "")}   ·   {Oracle.Used(Voice)}";
-        public string Hint => Page == CollectionPage ? AchievementHint()
+        public string Hint => NearbyPage ? NearbyHint : Page == CollectionPage ? AchievementHint()
             : Page == null && Title && Selected == Slots + 1 ? "View your achievements across expeditions."
             : Page == WristAlignment ? "Raise your left arm to preview. Adjust the distance along your arm, clearance above it, mounting side and screen angle."
             : Page == HandAlignment ? "Hold the controllers naturally. Setback slides both gloves towards your elbows. Yaw and roll mirror between hands."
             : Page == "Fleet orders" ? Frontier.FleetHint
 
             : Page == Cheats || Page == "Missions" ? (Page == Cheats && Selected == 1 ? "Recover all suit modules, ship systems and torpedoes. "
-                : Selected == 0 && Page == Cheats ? "Choose a mission with its prerequisites in place. " : "") + "Using a cheat disables further achievements for this expedition."
+                : Selected == 0 && Page == Cheats ? "Choose a mission with its prerequisites in place. " : "") + (link.Hosting ? "Applies to every player. " : "") + "Using a cheat disables further achievements for this expedition."
             : Page == Writers || Page == null && Title && Selected == Slots ? "Choose one account to personalise the story, mission guidance and scanner journal for this expedition. Ask your robot follow-up questions by text or voice."
             : Page == NewDifficulty || Page == Settings && Selected == DialCount ? "Creative keeps you alive and drops foes in one hit. Realistic makes weapons lethal on both sides."
             : Page == CloudConflict ? $"Slot {pendingSlot + 1} changed on two devices. Choose the expedition to keep on both."
@@ -279,6 +288,7 @@ namespace Infinigame
                 4 => "TOGGLE THE ROBOT’S LOCAL VOICE · TURNING BOTH OUTPUTS OFF ENABLES SUBTITLES",
                 5 => "SHOW ROBOT SUBTITLES · ESSENTIAL SUIT INSTRUCTIONS REMAIN VISIBLE",
                 6 when !Application.isMobilePlatform => "REVERSE UP AND DOWN ON THE SHIP STEERING STICK",
+                _ when Items[Selected] == NamePage => "Change your multiplayer name.",
                 _ when Items[Selected] == WristAlignment => "Fit the screen to the back of your left forearm.",
                 _ when Items[Selected] == HandAlignment => "Align the gauntlets with your controllers.",
                 _ when Items[Selected] == Writers => "Personalise the expedition and talk to your robot through your own account.",
@@ -546,13 +556,14 @@ namespace Infinigame
             while (!chart.IsCompleted) yield return null;
             var descriptor = chart.GetAwaiter().GetResult();
             int built = 0;
-            foreach (var stage in Load(descriptor))
+            foreach (var stage in Load(descriptor, Arrival?.world ?? SavedParty?.host.world))
             {
                 loadStage = stage;
                 loadPercent = 5 + 90 * ++built / (descriptor.bodies.Length + 3);
                 yield return null;
             }
             Enter(worldBuilt: true);
+            if (SavedParty != null) RestoreCheckpoint();
             if (title) ShowTitle();
             else { Began = Time.unscaledTime; Dead = false; Resume(); Sounds.Warp(); }
             foreach (var component in GetComponents<MonoBehaviour>()) component.enabled = true;
@@ -654,25 +665,46 @@ namespace Infinigame
             Player.health = Player.MaxHealth;
             Player.hull = Player.MaxHull;
             dugHands = 0; Dug = 0; pulled = false; fromMap = mapOpen = false; MapPage = 0; MapPan = Vector2.zero; Tutorial?.Reset();
-            if (burial != null) Destroy(burial.gameObject);
-            // the hole they wake in
-            if (Buried)
+            if (burial != null) { Destroy(burial.gameObject); burial = null; }
+            if (Buried && !guest)
             {
                 Player.Calibrate();
                 System.Bodies[System.Reference].Dig(Player.walker.position, 8f);
                 float3 up = math.normalize(Player.walker.position);
                 Player.walker.position = up * System.ReferenceBody.GroundRadius(up);
-                burial = new GameObject("Burial rubble").transform;
-                burial.SetParent(System.Bodies[System.Reference].transform, false);
-                burial.localPosition = Player.walker.position;
-                burial.localRotation = Quaternion.LookRotation(Player.walker.forward, up);
-                var stone = Shapes.Solid(Surface.Rock, new Color(0.15f, 0.13f, 0.11f), true);
-                for (int i = 0; i < Digs; i++)
-                    Shapes.Part(burial, "Packed rubble", Shapes.Rock(5), stone, new Vector3(i == 0 ? -0.38f : 0.38f, Walker.EyeHeight + 0.59f, 0.16f), new Vector3(1.45f, 0.66f, 1.8f));
-                Shapes.Part(burial, "Sealed overburden", Shapes.Box(), stone, Vector3.up * 5, new Vector3(30, 2, 30));
+                CoverHole();
+                if (Stage == Campaign.Buried) save.homeBerth = Player.walker.position;
             }
-            if (Stage <= Campaign.Stranger)
+            if (!guest && Stage <= Campaign.Stranger)
                 Hermit.Rescue(Buried ? BurialExit(Player.walker.forward) : Player.walker.position);
+        }
+
+        void CoverHole()
+        {
+            float3 up = math.normalize(Player.walker.position);
+            burial = new GameObject("Burial rubble").transform;
+            burial.SetParent(System.Bodies[System.Reference].transform, false);
+            burial.localPosition = Player.walker.position;
+            burial.localRotation = Quaternion.LookRotation(Player.walker.forward, up);
+            var stone = Shapes.Solid(Surface.Rock, new Color(0.15f, 0.13f, 0.11f), true);
+            for (int i = 0; i < Digs; i++)
+                Shapes.Part(burial, "Packed rubble", Shapes.Rock(5), stone, new Vector3(i == 0 ? -0.38f : 0.38f, Walker.EyeHeight + 0.59f, 0.16f), new Vector3(1.45f, 0.66f, 1.8f));
+            Shapes.Part(burial, "Sealed overburden", Shapes.Box(), stone, Vector3.up * 5, new Vector3(30, 2, 30));
+        }
+
+        void OpenRubble(int hands)
+        {
+            dugHands = hands & 3;
+            Dug = math.countbits((uint)dugHands);
+            if (burial != null)
+                for (int hand = 0; hand < Digs; hand++) burial.GetChild(hand).gameObject.SetActive((dugHands & 1 << hand) == 0);
+        }
+
+        void LeaveHole()
+        {
+            Destroy(burial.gameObject); burial = null;
+            Player.ClimbOut(BurialExit(Stage <= Campaign.Stranger ? Player.walker.forward : Hermit.RescueFacing));
+            rebuildingUnderground = false;
         }
 
         float3 BurialExit(float3 facing)
@@ -697,10 +729,11 @@ namespace Infinigame
             if (show) loadMessage.text = $"SUIT STARTUP  100%\n{Tutorial.Hint}";
         }
 
-        void OnApplicationFocus(bool focused) { if (focused) nextCloudCheck = 0; }
+        void OnApplicationFocus(bool focused) { PartyInterrupted(!focused); if (focused) nextCloudCheck = 0; }
         void OnApplicationPause(bool paused)
         {
-            if (cloud == null) return;
+            PartyInterrupted(paused);
+            if (cloud == null || guest) return;
             if (paused && Ready && !Title && !Dead) Write();
             nextCloudCheck = 0;
             if (paused && Ready && cloud != null && !syncing) CheckCloud();
@@ -725,6 +758,7 @@ namespace Infinigame
 
         void CloudChanged(int slot)
         {
+            if (guest || joining) return;
             if (slot == Slot || slot == -1)
             {
                 save = Read(Slot);
@@ -736,6 +770,7 @@ namespace Infinigame
 
         void Update()
         {
+            PumpNearby();
             if (!Ready)
             {
                 if (loadMessage != null)
@@ -756,7 +791,7 @@ namespace Infinigame
             if (owner != collection.Owner) { achievementNews.Clear(); collection.Restore(save.achievementOwner, save.achievements); }
             if (achievementNews.Count > 0 && !Title && !Paused && !Dead && !Hermit.Talking && !Player.SystemView && Time.unscaledTime - NoticeAt > 4)
                 Notify(achievementNews.Dequeue());
-            if (cloud != null && !syncing && (AtSlotMenu || !Title) && Time.unscaledTime >= nextCloudCheck) CheckCloud();
+            if (!guest && !joining && cloud != null && !syncing && (AtSlotMenu || !Title) && Time.unscaledTime >= nextCloudCheck) CheckCloud();
             if (!Ready) return;
             if (DeviceControls.VR)
             {
@@ -768,7 +803,9 @@ namespace Infinigame
             { Pause(); Page = "Level up"; }
             if (Paused) Selected = math.clamp(Selected, 0, Items.Length - 1);
             var c = Player.controls();
-            if (Paused && !string.IsNullOrEmpty(c.typed))
+            if (EditingPilot) ReadPilotText(ref c);
+            if (WaitingForHost && !Paused) { Time.timeScale = 0; if (c.menu) Pause(); return; }
+            if (!guest && Paused && !EditingPilot && !string.IsNullOrEmpty(c.typed))
             {
                 cheatCode = (cheatCode + c.typed.ToLowerInvariant());
                 if (cheatCode.Contains("idgaf")) ToggleCheats();
@@ -782,7 +819,7 @@ namespace Infinigame
             if (c.menu && mapOpen && !ShowControls) { mapOpen = false; c.menu = false; }
             bool map = mapOpen && !Paused && !Dead && !Hermit.Talking;
             c.systemView = map;
-            Time.timeScale = Paused || Dead || Hermit.Talking || ShowControls || map ? 0 : 1;
+            Time.timeScale = WaitingForHost || InParty && interrupted || Paused || Dead || Hermit.Talking || ShowControls || map ? 0 : 1;
             if (map)
             {
                 int action = c.click ? hud.MapControlAt(c.pointer) : -1;
@@ -821,7 +858,8 @@ namespace Infinigame
             }
             if (Dead)
             {
-                if (c.confirm || (c.click && hud.MenuItemAt(c.pointer) >= 0)) Begin();
+                if (c.confirm || (c.click && hud.MenuItemAt(c.pointer) >= 0))
+                { if (guest || link.Hosting) RespawnCrew(); else Begin(); }
                 c = default;
             }
             else if (Hermit.Talking)
@@ -837,11 +875,13 @@ namespace Infinigame
             }
             else if (Paused)
             {
-                if (!Levelling && c.click && hud.CheatAt(c.pointer)) { ToggleCheats(); if (CheatsUnlocked) Page = Cheats; c.click = false; }
-                int hover = hud.MenuItemAt(c.pointer);
-                if (hover >= 0 && (c.click || !DeviceControls.VR && c.pointer != lastPointer) && !c.up && !c.down) Selected = hover;
+                if (!guest && !Levelling && c.click && hud.CheatAt(c.pointer)) { ToggleCheats(); if (CheatsUnlocked) Page = Cheats; c.click = false; }
+                int delete = hud.DeleteAt(c.pointer);
+                int hover = delete >= 0 ? delete : hud.MenuItemAt(c.pointer);
+                if (hover >= 0 && (c.click || !DeviceControls.VR && c.pointer != lastPointer) && !c.up && !c.down) { Selected = hover; DeleteSelected = delete >= 0; }
                 lastPointer = c.pointer;
-                if (c.up || c.down) Selected = (Selected + (c.down ? 1 : Items.Length - 1)) % Items.Length;
+                if (c.up || c.down) { Selected = (Selected + (c.down ? 1 : Items.Length - 1)) % Items.Length; DeleteSelected = false; }
+                else if (CanDeleteSlot(Selected) && c.menuAcross != 0) DeleteSelected = c.menuAcross > 0;
                 else if (Page == CollectionPage && c.menuAcross != 0 && Selected < Achievements.Catalogue.Length)
                 {
                     int neighbour = Selected + Math.Sign(c.menuAcross) * AchievementRowsPerColumn;
@@ -851,6 +891,7 @@ namespace Infinigame
                 if (c.menu && (Confirming || Page != null)) Back();
                 // escape leaves the pause menu, but the only way off the title page is to choose
                 else if (c.menu && !Title) Resume();
+                else if (EditingPilot && Selected == 0 && (c.click && hover == 0 || c.confirm && c.replaceText == null && (DeviceControls.VR || DesktopControls.UsingPad))) OpenPilotKeyboard();
                 else if (c.confirm || (c.click && hover >= 0)) Choose();
                 c = default;
             }
@@ -890,13 +931,14 @@ namespace Infinigame
                 }
                 else if (c.interact && Outpost.Near)
                 {
-                    if (Outpost.SiteCleared) Advance(); else Outpost.ArmDemolition();
+                    if (!Outpost.SiteCleared) Outpost.ArmDemolition();
+                    else if (guest) link.Send(0, "E1"); else Advance();
                     c = default;
                 }
                 if (Buried)
                 {
                     // Each punch removes a piece of overhead rubble. The floor stays intact.
-                    int hits = DeviceControls.VR ? GetComponent<Arms>().PunchHands & ~dugHands : !pulled ? 1 << Dug : 0;
+                    int hits = DeviceControls.VR ? GetComponent<Arms>().PunchHands & ~dugHands : pulled ? 0 : (dugHands & 1) == 0 ? 1 : 2;
                     if (c.fire && hits != 0)
                     {
                         Sounds.Dig();
@@ -904,16 +946,12 @@ namespace Infinigame
                             if ((hits & (1 << hand)) != 0)
                             {
                                 Player.Punch(hand);
-                                dugHands |= 1 << hand;
-                                if (burial != null) burial.GetChild(hand).gameObject.SetActive(false);
-                                Dug++;
+                                OpenRubble(dugHands | 1 << hand);
                             }
                         if (Dug == Digs)
                         {
-                            if (burial != null) Destroy(burial.gameObject);
-                            Player.ClimbOut(BurialExit(Stage <= Campaign.Stranger ? Player.walker.forward : Hermit.RescueFacing));
-                            rebuildingUnderground = false;
-                            if (Stage == Campaign.Buried) { Feats?.Record(Feat.Daylight); Advance(); }
+                            LeaveHole();
+                            if (!guest && Stage == Campaign.Buried) { PartyObjective(Feat.Daylight); Advance(); }
                         }
                     }
                     c.interfaceActive = true;
@@ -923,16 +961,20 @@ namespace Infinigame
                 pulled = c.fire;
             }
             if (!Ready) return;
-            Time.timeScale = Paused || Dead || Hermit.Talking || ShowControls || map ? 0 : 1;
+            Time.timeScale = WaitingForHost || InParty && interrupted || Paused || Dead || Hermit.Talking || ShowControls || map ? 0 : 1;
             Cursor.lockState = Paused || Dead || map || ShowControls || Hermit.Talking || DeviceControls.Pointer ? CursorLockMode.None : CursorLockMode.Locked;
 
+            if (WaitingForHost || InParty && interrupted) return;
             if (Fall.active && !Paused) c = default;
             int bound = Player.Destination;
             string held = Player.Weapon.name;
             bool landed = Player.ship.landed, hot = Player.Heat > Player.HeatLimit * 0.9f;
             Player.beacon = Goal ?? float3.zero;
             bool followingMoon = Fall.active;
-            if (followingMoon && !Paused && !Dead) Frontier.Tick();
+            if (followingMoon && !Paused && !Dead)
+            {
+                if (guest) Frontier.FollowMoon(); else Frontier.Tick();
+            }
             Player.Tick(c);
             GetComponent<Arms>().TrackGloves();
             if (Player.flying && !landed && Player.ship.landed) Hermit.Remark(Wording("landed").Replace("{world}", System.ReferenceBody.name));
@@ -967,7 +1009,8 @@ namespace Infinigame
             if (!Paused && !Dead && !Hermit.Talking && !Player.SystemView && !ShowControls)
             {
                 if (!Fall.active && !Buried) { Outpost.Tick(); Battle.Tick(c); }
-                if (!followingMoon) Frontier.Tick();
+                if (!followingMoon && !guest) Frontier.Tick();
+                if (link.Hosting) { TickOtherEncounters(); SaveKills(); }
                 save.clock = System.Clock;
             }
             if (Player.Dead && !Dead) Die();
@@ -980,9 +1023,10 @@ namespace Infinigame
         }
 
         // A blast at a point in the frame of the body the player is at: a crater in its ground.
-        public void Dig(float3 point, float size, bool playerWeapon = false)
+        public void Dig(float3 point, float size, bool playerWeapon = false, string pilot = null)
         {
-            if (Buried || Tutorial.Locked) return;
+            if (Buried || Tutorial.Locked || guest) return;
+            if (!string.IsNullOrEmpty(pilot)) { GuestDig(pilot, System.Reference, point, size); return; }
             if (System.Bodies[System.Reference].Dig(point, size) && playerWeapon)
             {
                 Feats?.Add(Feat.Groundbreaking);
@@ -994,6 +1038,7 @@ namespace Infinigame
         // A landing charge gone off there: a pad of level ground big enough to set a ship down on.
         public void Level(float3 point)
         {
+            if (guest) return;
             System.Bodies[System.Reference].Level(point, Ship.Pad);
             Player.Shaken(point, Ship.Pad);
         }
@@ -1039,10 +1084,22 @@ namespace Infinigame
 
         public void Advance()
         {
+            if (guest)
+            {
+                if (Stage == Campaign.Recovery && Player.NearShip) { Send(0, 'P', LocalPilot()); link.Send(0, "E1"); }
+                return;
+            }
             if (save.stage >= Campaign.Won) return;
             var done = Mission;
             string spoils = Campaign.Spoils(save.stage);
             bool crewed = Hermit.Aboard;
+            if (link.Hosting && done.count > 0)
+                for (int i = 1; i < crewBooks.Length; i++)
+                    if (crewBooks[i] is GuestBook book && TookPart(i))
+                    {
+                        book.experience += Stage == Campaign.FirstBurrow ? new Progression().Required : 20;
+                        Send(i, 'C', book);
+                    }
             FitRewards();
             if (Outpost.World >= 0) Presence.Liberate(Outpost.World);
             save.stage++;
@@ -1061,7 +1118,7 @@ namespace Infinigame
             // riding along, the hermit says at once what he makes of the next one
             if (Stage != Campaign.Stranger && Outpost.Demolition <= 0) Hermit.Remark(Hermit.Briefing);
             if (done.wins.Contains(Gear.Capacitor)) Hermit.Remark(Wording("poweredPunch"));
-            if (done.wins.Contains(Gear.Stealth)) { Feats?.Record(Feat.NowYouSeeMe); Hermit.Remark(Wording("cloak")); }
+            if (done.wins.Contains(Gear.Stealth)) { PartyObjective(Feat.NowYouSeeMe); Hermit.Remark(Wording("cloak")); }
             Write();
         }
 
@@ -1071,7 +1128,7 @@ namespace Infinigame
             Player.captive = save.stage < Campaign.Won && Mission.wins.Contains(Gear.Ship);
             if (Player.ShipOverhead)
             {
-                float3 up = Campaign.Site(System.Descriptor, 0);
+                float3 up = math.normalizesafe(save.homeBerth, Campaign.Site(System.Descriptor, 0));
                 float3 orbit = up * (System.ReferenceBody.radius * Shapes.AirTop(System.ReferenceBody) + Combat.ShipRadius + 1);
                 Player.Park(orbit);
                 Player.ship.position = orbit;
@@ -1083,6 +1140,8 @@ namespace Infinigame
         // Restore the settlements that delivered the equipment for the selected mission.
         public void Jump(int stage)
         {
+            if (guest) return;
+            ResetPartyMission();
             Title = false;
             save.usedCheats = true;
             save.stage = math.clamp(stage, 0, Campaign.Won);
@@ -1130,8 +1189,8 @@ namespace Infinigame
             }
             save.kit = Campaign.Kit(save.stage);
             save.fitted = -1;
-            Write();
             Begin();
+            Write();
         }
 
         static void ToggleFullScreen()
@@ -1150,7 +1209,7 @@ namespace Infinigame
         {
             CheatsUnlocked = !CheatsUnlocked;
             cheatCode = ""; Selected = 0;
-            if (!CheatsUnlocked) { GodMode = false; if (Page == Cheats || Page == "Missions") Page = null; }
+            if (!CheatsUnlocked) { GodMode = false; worldDirty = true; if (Page == Cheats || Page == "Missions") Page = null; }
             Notify(CheatsUnlocked ? "CHEATS UNLOCKED" : "CHEATS LOCKED");
         }
 
@@ -1158,10 +1217,12 @@ namespace Infinigame
         {
             Paused = true;
             upgrade = null;
+            DeleteSelected = false;
             Confirming = false;
             Page = null;
             Selected = 0;
             Time.timeScale = 0f;
+            if (link.Hosting && Ready && !Title && !Dead) Write();
         }
 
         void Resume()
@@ -1185,7 +1246,8 @@ namespace Infinigame
             // what each slot holds: this one's as it stands, the others' as they were left
             slots = Enumerable.Range(0, Slots).Select(slot =>
             {
-                var held = !File.Exists(SlotPath(slot)) ? null : slot == Slot ? save : Read(slot);
+                occupiedSlots[slot] = File.Exists(SlotPath(slot));
+                var held = !occupiedSlots[slot] ? null : slot == Slot ? save : Read(slot);
                 return $"SLOT {slot + 1}   ·   {(held == null ? "NEW GAME" : held.stage >= Campaign.Won ? "THE SYSTEM IS FREE" : Campaign.Missions[held.stage].name.ToUpperInvariant())}"
                     + (held != null && held.depth > 1 ? $"   ·   DEPTH {held.depth}" : "");
             }).ToArray();
@@ -1195,6 +1257,15 @@ namespace Infinigame
         // Back a page of the menu, to the item that led away from it.
         void Back()
         {
+            if (Confirming && pending == "delete") { Confirming = false; Selected = pendingSlot; DeleteSelected = false; return; }
+            if (Page == NamePage)
+            {
+                Page = nameParent == Nearby && !HasPilotName ? null : nameParent; status = null;
+                Selected = Page == Nearby ? 0 : math.max(0, Array.IndexOf(Items, Page == Settings ? NamePage : Title ? "Join multiplayer" : Nearby));
+                return;
+            }
+            if (Page == AddressPage || Page == PartyDifficulty) { Page = Nearby; Selected = 0; status = null; return; }
+            if (Page == Nearby && Title) { CloseNearby(); BeginText(NamePage); return; }
             if (fromMap && !Confirming)
             {
                 fromMap = false; Page = null; mapOpen = true; Resume(); return;
@@ -1236,7 +1307,7 @@ namespace Infinigame
             if (difficulty.HasValue) save.difficulty = difficulty.Value;
             DesktopControls.Sensitivity = save.look;
             // the slot played last is the one written last
-            Write();
+            Write(checkpoint: false);
             StartCoroutine(LoadExpedition(false));
         }
 
@@ -1269,6 +1340,9 @@ namespace Infinigame
         // Acts on the highlighted menu item.
         void Choose()
         {
+            if (NearbyPage || Page == Settings && Items[Selected] == NamePage ||
+                Page == null && !Confirming && !Dead && (Items[Selected] == Nearby || Items[Selected] == "Join multiplayer"))
+            { NearbyChoice(); return; }
             if (Page == CloudConflict)
             {
                 int choice = Selected;
@@ -1366,28 +1440,30 @@ namespace Infinigame
 #endif
                 return;
             }
-            if (Items[Selected].StartsWith("Delete slot "))
+            if (DeleteSelected && CanDeleteSlot(Selected))
             {
-                pendingSlot = int.Parse(Items[Selected].Substring(12)) - 1;
+                pendingSlot = Selected; DeleteSelected = false;
                 pending = "delete"; Confirmation = $"Delete slot {pendingSlot + 1}? This cannot be undone."; Confirming = true; Selected = 0; return;
             }
-            if (Page == Cheats && Selected >= 1 && Selected <= 4) { save.usedCheats = true; Write(); }
-            if (Page == Cheats && Selected == 4) { GodMode = !GodMode; return; }
-            if (Page == Cheats && Selected < 4)
+            if (Page == Cheats && Selected < 5)
             {
                 if (Selected == 0) { Page = "Missions"; Selected = math.min(Stage, Campaign.Citadel); return; }
-                else if (Selected == 1)
+                save.usedCheats = true;
+                if (Selected == 4) { GodMode = !GodMode; Write(); return; }
+                if (Selected == 3) { NextSystem(); return; }
+                if (Selected == 1)
                 {
+                    save.refits++;
+                    if (InParty && Player.ShipOverhead) Player.Park(math.normalizesafe(save.homeBerth, Campaign.Site(System.Descriptor, 0)));
                     Player.kit = save.kit |= Campaign.Kit(Campaign.Citadel);
                     Player.fitted = save.fitted = Suit.Default(save.kit);
-                    Write();
                 }
-                else if (Selected == 3) { NextSystem(); return; }
-                else (Player.health, Player.hull) = (Player.MaxHealth, Player.MaxHull);
-                Title = false; Resume(); return;
+                else { save.mends++; Mend(); }
+                Title = false; Write(); Resume(); return;
             }
             if (Page == Settings && Selected == DialCount)
             {
+                if (guest) { guestLevel = (Difficulty)(((int)guestLevel + 1) % 5); PlayerPrefs.SetInt(Prefs + ".nearbyDifficulty", (int)guestLevel); return; }
                 save.difficulty = (Difficulty)(((int)Challenge + 1) % ((int)Difficulty.Realistic + 1));
                 if (!Title || File.Exists(SlotPath(Slot))) Write();
                 return;
@@ -1506,7 +1582,8 @@ namespace Infinigame
                     pending = "new"; Confirmation = $"Replace slot {Slot + 1} with a new game?"; Confirming = true; Selected = 0;
                     break;
                 case "Quit to title":
-                    Write();
+                    if (guest) { LeaveGuest(); break; }
+                    Write(); CloseNearby();
                     ShowTitle();
                     break;
                 default:
@@ -1521,14 +1598,24 @@ namespace Infinigame
             else Notify("THE MOONFALL WILL OPEN THE WAY TO ANOTHER SYSTEM");
         }
 
+        void Mend()
+        {
+            Player.health = Player.MaxHealth;
+            Player.hull = Player.MaxHull;
+            Dead = false;
+        }
+
         public void PreviewFinale()
         {
+            if (guest) return;
             Jump(Campaign.Won);
             Frontier.Launch(); Write();
         }
 
         public void NextSystem()
         {
+            if (guest) return;
+            ResetPartyMission();
             Title = false;
             save.seed++;
             save.depth++;
@@ -1566,6 +1653,7 @@ namespace Infinigame
         void Die()
         {
             Dead = true;
+            if (guest || link.Hosting) { Selected = 0; Epitaph = Player.Cause; Tally = "REJOIN YOUR EXPEDITION"; return; }
             save.deaths++;
             save.progression = save.checkpoint.Copy();
             if (!Outpost.SiteCleared) save.ruins.RemoveAll(ruin => ruin.stage == Stage);
@@ -1581,6 +1669,8 @@ namespace Infinigame
         // Gives up the whole game for a new one, in a new system, with nothing.
         void Forfeit()
         {
+            CloseNearby(); save.party = null; save.partyId = null; save.guests = null;
+            save.missionReset = save.mends = save.refits = 0;
             save.seed = math.hash(new uint2(save.seed, (uint)++save.runs)) % 1000000u + 1u;
             save.depth = 1;
             save.deaths = 0; save.escorts = new EscortOrders();
@@ -1620,8 +1710,11 @@ namespace Infinigame
             Write();
         }
 
-        public void Write()
+        public void Write(bool checkpoint = true)
         {
+            if (guest) { WritePersonal(); return; }
+            worldDirty = true;
+            if (checkpoint && (link.Hosting || SavedParty != null) && Ready && !Title && !Dead && encounterWorld < 0) SaveCheckpoint();
             if (collection != null && collection.Owner.Length > 0)
             {
                 save.achievementOwner = collection.Owner;

@@ -37,7 +37,42 @@ namespace Infinigame
         readonly Dictionary<int, (Vector2 at, float time)> taps = new Dictionary<int, (Vector2, float)>();
         bool trigger, leftTrigger, grip, menuHeld, primary, secondary, turning, cycling, leftPrimary, leftSecondary, stick;
         StickNavigation navigation, horizontalNavigation;
-        TouchScreenKeyboard keyboard;
+        TouchScreenKeyboard keyboard, menuKeyboard;
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+        bool headsetKeyboard;
+        readonly byte[] headsetText = new byte[128];
+        [System.Runtime.InteropServices.DllImport("InfinigameKeyboard")]
+        static extern int OpenKeyboard([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPUTF8Str)] string title,
+            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPUTF8Str)] string initial, int limit);
+        [System.Runtime.InteropServices.DllImport("InfinigameKeyboard")]
+        static extern int PollKeyboard([System.Runtime.InteropServices.Out] byte[] text, uint length);
+        [System.Runtime.InteropServices.DllImport("InfinigameKeyboard")]
+        static extern void CloseKeyboard();
+#endif
+        public void OpenText(string title, string initial, bool address)
+        {
+            if (Application.isBatchMode) return;
+            int limit = address ? 15 : 24;
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            if (VR)
+            {
+                try { headsetKeyboard = OpenKeyboard(title, initial, limit) != 0; }
+                catch (System.DllNotFoundException) { headsetKeyboard = false; }
+                if (headsetKeyboard) return;
+            }
+#endif
+            if (TouchScreenKeyboard.isSupported)
+                menuKeyboard = TouchScreenKeyboard.Open(initial, address ? TouchScreenKeyboardType.NumbersAndPunctuation : TouchScreenKeyboardType.Default,
+                    false, false, false, false, title, limit);
+            else if (Deck) Application.OpenURL("steam://open/keyboard");
+        }
+        void OnDisable()
+        {
+            if (menuKeyboard != null) { menuKeyboard.active = false; menuKeyboard = null; }
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            if (headsetKeyboard) { CloseKeyboard(); headsetKeyboard = false; }
+#endif
+        }
         readonly List<XRInputSubsystem> inputs = new List<XRInputSubsystem>();
 #if UNITY_EDITOR
         public static bool SimulateHeadset;
@@ -109,7 +144,40 @@ namespace Infinigame
             QualitySettings.vSyncCount = 0; Application.targetFrameRate = 60;
             Touch = Application.isMobilePlatform;
         }
-        public Controls Poll() => Read();
+        public Controls Poll()
+        {
+            var c = Read();
+            if (!game.EditingPilot) return c;
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            if (headsetKeyboard)
+            {
+                int result = PollKeyboard(headsetText, (uint)headsetText.Length);
+                if (result == 0) return default;
+                CloseKeyboard(); headsetKeyboard = false;
+                return result < 0 ? new Controls { menu = true } : new Controls { confirm = true,
+                    replaceText = System.Text.Encoding.UTF8.GetString(headsetText, 0, System.Array.IndexOf(headsetText, (byte)0)) };
+            }
+#endif
+            if (menuKeyboard != null)
+            {
+                var state = menuKeyboard.status;
+                if (state == TouchScreenKeyboard.Status.Visible) return default;
+                string text = menuKeyboard.text; menuKeyboard = null;
+                return state == TouchScreenKeyboard.Status.Done ? new Controls { replaceText = text, confirm = true } : new Controls { menu = true };
+            }
+            if (VR)
+            {
+                var hardware = DesktopControls.Read();
+                c.typed = hardware.typed; c.erase = hardware.erase; c.confirm |= hardware.confirm; c.menu |= hardware.menu;
+            }
+            var keys = Keyboard.current;
+            if (keys != null && (keys.ctrlKey.isPressed || keys.leftMetaKey.isPressed || keys.rightMetaKey.isPressed))
+            {
+                c.selectAll = keys.aKey.wasPressedThisFrame;
+                c.typed = keys.vKey.wasPressedThisFrame ? Game.Clipboard() : "";
+            }
+            return c;
+        }
         Controls Read()
         {
             var c = VR ? default : DesktopControls.Read(game.Player.flying, game.InvertShipPitch);
@@ -274,7 +342,7 @@ namespace Infinigame
             int step = navigation.Read(pointing && !exploringMap ? left.axis.y : 0, pointing && !exploringMap ? right.axis.y : 0, Time.unscaledTime);
             c.up = step > 0;
             c.down = step < 0;
-            if (game.Page == Game.CollectionPage) c.menuAcross = horizontalNavigation.Read(left.axis.x, right.axis.x, Time.unscaledTime);
+            if (game.AtSlotMenu || game.Page == Game.CollectionPage) c.menuAcross = horizontalNavigation.Read(left.axis.x, right.axis.x, Time.unscaledTime);
             if (pointing)
             {
                 c.menu |= right.secondary && !secondary;

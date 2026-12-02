@@ -16,3 +16,5 @@
 /Assets/Infinigame/Resources/Effects/** linguist-generated=true
 /Assets/Infinigame/Resources/Visor/** linguist-generated=true
 /Assets/XR/Settings/*.asset whitespace=-blank-at-eol
+
+/ThirdParty/OpenVR/openvr_capi.h linguist-vendored=true whitespace=-trailing-space
