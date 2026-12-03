@@ -71,7 +71,7 @@ namespace Infinigame.Core
         // homing is how fast it can turn towards a foe, in radians a second; blast is how wide a hole it leaves
         public float life, damage, homing, blast, ejectTime;
         // level: a landing charge, which leaves the ground flat where it bursts instead of holed
-        public bool hostile, level, airOnly, robot, spit;
+        public bool hostile, level, airOnly, robot, wingmate, spit;
         public string pilot;
         public Difficulty difficulty;
         public int firedGear;
@@ -81,6 +81,7 @@ namespace Infinigame.Core
     // Something the player fires.
     public struct Weapon
     {
+        public bool WristSight => rail || beam || needs == Gear.BackMissiles;
         public string name;
         public float speed, damage, period, spread, homing, blast, life;
         // how many bolts leave at once, and which sound it makes
@@ -420,7 +421,7 @@ namespace Infinigame.Core
                         if (!(hit = Crosses(bolt.position, step - foe.velocity * dt, foe.position, foe.size))) continue;
                         struckFoe = f;
                         // nothing short of a nuclear blast marks the citadel
-                        if (foe.kind != FoeKind.Base || bolt.blast >= Nuclear) { Hurt(ref foe, bolt.damage * (bolt.blast >= Nuclear && foe.kind == FoeKind.Mind ? 0.2f : 1), bolt.robot ? Difficulty.Normal : !string.IsNullOrEmpty(bolt.pilot) ? bolt.difficulty : level, bolt.robot ? null : bolt.weapon, pilot: bolt.pilot); foe.recoil = 1; }
+                        if (foe.kind != FoeKind.Base || bolt.blast >= Nuclear) { Hurt(ref foe, bolt.damage * (bolt.blast >= Nuclear && foe.kind == FoeKind.Mind ? 0.2f : 1), bolt.robot ? Difficulty.Normal : !string.IsNullOrEmpty(bolt.pilot) ? bolt.difficulty : level, bolt.robot ? null : bolt.weapon, wingmate: bolt.wingmate, pilot: bolt.pilot); foe.recoil = 1; }
                         foes[f] = foe;
                         // it ends on the near side of what it hit
                         at = foe.position - math.normalizesafe(step) * math.min(foe.size, math.distance(bolt.position, foe.position));
@@ -436,7 +437,7 @@ namespace Infinigame.Core
                         if (foe.friendly || foe.health <= 0 || bolt.robot && foe.kind == FoeKind.Mind || shield.Blocks(at, foe.position - at, out _) || visible != null && !visible(at, foe.position)) continue;
                         float near = math.distance(foe.position, at) - foe.size;
                         if (near <= 0f || near >= bolt.blast || (foe.kind == FoeKind.Base && bolt.blast < Nuclear)) continue;
-                        Hurt(ref foe, bolt.damage * (1f - near / bolt.blast) * (bolt.blast >= Nuclear && foe.kind == FoeKind.Mind ? 0.2f : 1), bolt.robot ? Difficulty.Normal : !string.IsNullOrEmpty(bolt.pilot) ? bolt.difficulty : level, bolt.robot ? null : bolt.weapon, pilot: bolt.pilot);
+                        Hurt(ref foe, bolt.damage * (1f - near / bolt.blast) * (bolt.blast >= Nuclear && foe.kind == FoeKind.Mind ? 0.2f : 1), bolt.robot ? Difficulty.Normal : !string.IsNullOrEmpty(bolt.pilot) ? bolt.difficulty : level, bolt.robot ? null : bolt.weapon, wingmate: bolt.wingmate, pilot: bolt.pilot);
                         foes[f] = foe;
                     }
                 if (hit || (bolt.life -= dt) <= 0f)
@@ -460,23 +461,14 @@ namespace Infinigame.Core
             return foe.alert = foe.suspicion >= 1f ? Alert.Alarmed : foe.suspicion > 0f ? Alert.Searching : Alert.Calm;
         }
 
-        // Beam damage is supplied per step; a rail ray damages every hull before the ground.
-        public static float3 Ray(List<Foe> foes, BodyDescriptor body, float3 from, float3 direction, float reach, float damage, bool pierce, Shield shield, List<Strike> struck, bool robot = false, Difficulty level = Difficulty.Normal, Gear? weapon = null, bool wingmate = false, string pilot = null)
+        public static float TerrainHitDistance(BodyDescriptor body, float3 from, float3 direction, float reach)
         {
-            direction = math.normalizesafe(direction, new float3(0, 0, 1));
-            float3 end = from + direction * reach;
-            if (shield.Blocks(from, direction * reach, out var stop))
-            {
-                reach = math.distance(from, stop);
-                end = stop;
-            }
             // Clip the expensive half-metre terrain walk to the shell the ray can actually hit.
             float surface = math.max(body.SeaRadius, body.radius + body.terrain.MaxHeight) + 1;
             foreach (var blast in body.blasts)
                 surface = math.max(surface, body.radius + blast.level) + blast.crater.w * 0.08f;
             float closest = -math.dot(from, direction);
             float chord = surface * surface - math.lengthsq(from + closest * direction);
-            bool ground = false;
             if (chord >= 0 && body.kind != BodyKind.Station && body.kind != BodyKind.Gate)
             {
                 float half = math.sqrt(chord);
@@ -492,12 +484,25 @@ namespace Infinigame.Core
                         distance += math.clamp(math.floor(clearance / 8) * 0.5f, 0.5f, 8);
                         continue;
                     }
-                    reach = distance;
-                    end = at;
-                    ground = true;
-                    break;
+                    return distance;
                 }
             }
+            return float.PositiveInfinity;
+        }
+
+        // Beam damage is supplied per step; a rail ray damages every hull before the ground.
+        public static float3 Ray(List<Foe> foes, BodyDescriptor body, float3 from, float3 direction, float reach, float damage, bool pierce, Shield shield, List<Strike> struck, bool robot = false, Difficulty level = Difficulty.Normal, Gear? weapon = null, bool wingmate = false, string pilot = null)
+        {
+            direction = math.normalizesafe(direction, new float3(0, 0, 1));
+            float3 end = from + direction * reach;
+            if (shield.Blocks(from, direction * reach, out var stop))
+            {
+                reach = math.distance(from, stop);
+                end = stop;
+            }
+            float hitGround = TerrainHitDistance(body, from, direction, reach);
+            bool ground = hitGround <= reach;
+            if (ground) { reach = hitGround; end = from + direction * reach; }
             var hits = new List<(int index, float distance)>();
             for (int i = 0; i < foes.Count; i++)
             {
@@ -518,7 +523,7 @@ namespace Infinigame.Core
                 struck?.Add(new Strike { at = at, foe = hit.index });
                 if (!pierce) return at;
             }
-            if (ground) struck?.Add(new Strike { at = end, ground = true, foe = -1, weapon = weapon, blast = 0.2f });
+            if (ground && !robot) struck?.Add(new Strike { at = end, ground = true, foe = -1, weapon = weapon, blast = 0.2f });
             return end;
         }
 
@@ -527,6 +532,28 @@ namespace Infinigame.Core
         {
             float along = math.saturate(math.dot(centre - from, step) / math.max(math.lengthsq(step), 1e-9f));
             return math.distancesq(from + step * along, centre) < radius * radius;
+        }
+
+        public static float3 StopAtMinds(List<Foe> foes, float3 from, float3 to, float clearance)
+        {
+            foreach (var foe in foes)
+            {
+                if (foe.kind != FoeKind.Mind || foe.health <= 0) continue;
+                float radius = foe.size + clearance;
+                float3 step = to - from, offset = from - foe.position;
+                if (!Crosses(from, step, foe.position, radius)) continue;
+                float3 normal = math.normalizesafe(offset, math.normalizesafe(step, math.up()));
+                if (math.lengthsq(offset) > radius * radius)
+                {
+                    float3 dir = math.normalize(step);
+                    float along = -math.dot(offset, dir);
+                    float3 contact = from + dir * (along - math.sqrt(math.max(0, radius * radius - math.lengthsq(offset + dir * along))));
+                    normal = math.normalizesafe(contact - foe.position, normal);
+                }
+                float inward = math.dot(to - foe.position, normal) - radius;
+                if (inward < 0.01f) to += normal * (0.01f - inward);
+            }
+            return to;
         }
 
         public static int AssistedTarget(List<Foe> foes, float3 from, float3 forward, float reach, float degrees = 4, System.Func<float3, bool> visible = null)

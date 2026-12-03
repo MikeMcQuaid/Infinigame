@@ -26,9 +26,21 @@ namespace Infinigame.Editor
             BakeModels();
         }
 
+        public static void BakeOrbitalMind()
+        {
+            var (lobes, nerves) = ModelWorkshop.Mind(orbital: true);
+            var mind = new Mesh { name = "Surface mind" };
+            mind.CombineMeshes(new[] { new CombineInstance { mesh = lobes }, new CombineInstance { mesh = nerves } }, false, false);
+            AssetDatabase.CreateAsset(mind, Root + "Models/Surface mind.asset");
+            Object.DestroyImmediate(lobes);
+            Object.DestroyImmediate(nerves);
+            AssetDatabase.SaveAssets();
+        }
+
         [MenuItem("Infinigame/Bake models")]
         public static void BakeModels()
         {
+            BakeOrbitalMind();
             int previous = QualitySettings.GetQualityLevel();
             try
             {

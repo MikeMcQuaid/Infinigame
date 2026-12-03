@@ -13,7 +13,7 @@ namespace Infinigame.Tests
 {
     public partial class PlayTests
     {
-        [Serializable] class Join { public int protocol = Game.Protocol, generator = 1; public string name = "Pilot", id = Guid.NewGuid().ToString("N"); }
+        [Serializable] class Join { public int protocol = Game.Protocol, generator = Game.Generator; public string name = "Pilot", id = Guid.NewGuid().ToString("N"); }
         [Serializable] class Opening { public bool buried; public int hands, phase; public float elapsed; }
         [Serializable] class Welcome { public bool cheated, invulnerable; public int missionReset, mends, refits; public float3 hole, homeBerth, robot, robotFacing; public Opening recovery; public uint seed; public int stage, kit, depth, left; public Game.Pilot host, returning; public Moonfall fall; public Presence presence; public List<Ruin> ruins; public List<Colony> colonies; }
         [Serializable] class Ground { public int world; public Blast[] marks; }
@@ -41,10 +41,35 @@ namespace Infinigame.Tests
         }
 
         [UnityTest]
+        public IEnumerator PersonalEscortsStandDownWhenAGuestActuallyJoins()
+        {
+            game.Jump(Campaign.ThirdBurrow);
+            yield return HostExpedition();
+            Assert.IsTrue(game.Frontier.CanCallDogs);
+            using var peer = new NearbyLink();
+            peer.Join("127.0.0.1");
+            yield return Exchange(peer, () => peer.Connected);
+            peer.Send(0, "H" + JsonUtility.ToJson(new Join()));
+            yield return Exchange(peer, () => game.HasCrewmate);
+            Assert.IsFalse(game.Frontier.CanCallDogs);
+            yield return null; yield return null;
+            Assert.IsNull(game.Frontier.FollowingDog);
+            game.Jump(Campaign.Tower + 1);
+            yield return null; yield return null;
+            Assert.IsNull(GameObject.Find("Fleet escort"));
+            peer.Dispose();
+            yield return Exchange(peer, () => !game.HasCrewmate);
+            yield return Until(() => GameObject.Find("Fleet escort") != null);
+        }
+
+        [UnityTest]
         public IEnumerator NearbyHostAndGuestShareOneConfirmedName()
         {
             yield return Choose(Game.Settings);
             yield return Pick("Player name");
+            yield return Press(new Controls { replaceText = "N" });
+            yield return Press(new Controls { erase = true });
+            Assert.AreEqual("", game.Items[0]);
             yield return Press(new Controls { replaceText = "Nova", confirm = true });
             yield return Pick("Back");
             yield return Pick("Multiplayer");
@@ -339,6 +364,11 @@ namespace Infinigame.Tests
             var up = Campaign.Site(descriptor, 0);
             body.Dig(up, 8);
             var leader = new Game.Pilot { world = Home, name = "Leader", at = up * body.GroundRadius(up), rotation = quaternion.identity };
+            var glance = Quaternion.Euler(-12, 45, 16);
+            leader.suit = new TrackedSuit { tracked = true, feet = quaternion.LookRotationSafe(math.normalizesafe(math.cross(up, math.right())), up),
+                head = glance, left = new TrackedSuit.Hand { tracked = true, at = new float3(-0.45f, 1.4f, 0.35f),
+                    rotation = Quaternion.Euler(-8, -25, 40), fingers = 0xf0f0f } };
+            Assert.That(JsonUtility.ToJson(leader).Length, Is.LessThan(2048));
             var side = math.normalizesafe(math.cross(math.normalizesafe(leader.at), math.forward()));
             var direction = math.normalize(leader.at + side * 20);
             body.Dig(direction, 8);
@@ -358,6 +388,16 @@ namespace Infinigame.Tests
             };
             game.JoinNearby("127.0.0.1", Difficulty.Easy);
             yield return Exchange(host, () => game.Visiting && game.Ready && game.Teammates.Any());
+            yield return null;
+            var figure = game.HostFigure;
+            var glove = figure.Find("Torso/Left arm/Elbow/Gauntlet");
+            Assert.That(Vector3.Distance(figure.InverseTransformPoint(glove.position), leader.suit.left.at), Is.LessThan(0.02f));
+            Assert.That(Quaternion.Angle(Quaternion.Inverse(figure.rotation) * figure.Find("Torso/Head").rotation, glance), Is.LessThan(1));
+            Assert.AreEqual(0xf0f0f, glove.GetComponent<GauntletFingers>().PackedCurls);
+            leader.suit.left.tracked = false;
+            host.Send(1, "F" + JsonUtility.ToJson(state));
+            yield return Exchange(host, () => glove.GetComponent<GauntletFingers>().PackedCurls != 0xf0f0f);
+            Assert.Less(Vector3.Distance(glove.localPosition, new Vector3(0, -0.33f, 0.03f)), 0.01f);
             Assert.AreEqual(0, game.Dug);
             Assert.Less(math.distance(hole, Player.Position), 1);
             Assert.Greater(math.dot(Player.walker.forward, math.normalizesafe(Walker.Project(world.robot - hole, math.normalize(hole)))), 0.99f);

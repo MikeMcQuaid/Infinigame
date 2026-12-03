@@ -72,7 +72,14 @@ namespace Infinigame.Tests
             yield return Until(() => game.Tutorial.PointingAtShip, 35);
             yield return Press(new Controls { look = new Vector2(60, 0) });
             yield return Until(() => game.Tutorial.Hint.Contains("WALK A FEW STEPS"), 35);
-            input = new Controls { move = Vector2.up }; yield return Seconds(1); input = default;
+            int steps = game.Sounds.Footsteps;
+            input = new Controls { move = Vector2.up };
+            yield return Until(() => game.Sounds.Footsteps >= steps + 2);
+            Assert.AreEqual(4, game.Tutorial.Phase);
+            input = new Controls { move = Vector2.down };
+            yield return Until(() => game.Tutorial.Phase == 5);
+            Assert.AreEqual(steps + 3, game.Sounds.Footsteps);
+            input = default;
             yield return Until(() => game.Battle.Foes.Exists(foe => foe.kind == FoeKind.Sentry));
             Assert.AreEqual(1, game.Battle.Foes.Count);
             var fighter = game.Battle.Foes[0]; fighter.health = 0; game.Battle.Foes[0] = fighter;
@@ -134,7 +141,8 @@ namespace Infinigame.Tests
             game.Jump(Campaign.Recovery);
             float air = Body.radius * Shapes.AirTop(Body);
             Assert.That(math.length(Player.ship.position) - air, Is.InRange(0.1f, 6f));
-            var yard = game.Colonies.Single(colony => colony.world == Home && game.Frontier.State(Home, colony.region).shipyard);
+            var yard = game.Colonies.Single(colony => colony.world == Home && colony.region == 2);
+            Assert.IsFalse(game.Frontier.State(Home, 2).shipyard);
             var up = math.normalize(yard.site);
             Stand(math.normalize(yard.site + World(up) * 25), World(up));
             Assert.IsTrue(Player.captive); Assert.IsFalse(Player.Has(Gear.Ship));
@@ -228,6 +236,16 @@ namespace Infinigame.Tests
         public IEnumerator ReworkMoonfallConsumesTheSystemAndArrivesElsewhere()
         {
             game.Jump(Campaign.Won);
+            var target = Solar.Bodies[game.Fall.world];
+            var shield = target.transform.Find("Planetary shield");
+            Assert.IsNotNull(shield, "The shield must be visible from the time the citadel falls");
+            var membrane = shield.Find("Membrane").GetComponent<MeshRenderer>();
+            Assert.Greater(membrane.bounds.extents.x, target.Descriptor.radius);
+            var minds = shield.Cast<Transform>().Where(part => part.name == "Surface mind").ToArray();
+            Assert.GreaterOrEqual(minds.Length, 20);
+            foreach (var axis in new[] { Vector3.up, Vector3.forward, Vector3.right, Vector3.down, Vector3.back, Vector3.left })
+                Assert.GreaterOrEqual(minds.Count(part => Vector3.Dot(axis, part.localPosition.normalized) > 0.5f), 3);
+            StringAssert.Contains(target.name, game.Hermit.Briefing);
             uint seed = game.Seed; int depth = game.Depth;
             game.Frontier.Launch();
             yield return Seconds(0.5f);
@@ -241,11 +259,19 @@ namespace Infinigame.Tests
                 Assert.That(point.x, Is.InRange(0.05f, 0.95f));
                 Assert.That(point.y, Is.InRange(0.05f, 0.95f));
             }
+            while (Solar.Clock < game.Fall.began + game.Fall.duration - 3.5) yield return null;
+            yield return ReworkShot("moon-shield");
+            var camera = Camera.main;
+            planet = OnScreen(game.Fall.world);
+            Vector3 limb = camera.WorldToViewportPoint(target.transform.position + camera.transform.up * target.Descriptor.radius);
+            Assert.Greater(limb.y - planet.y, 0.065f, "Allow time to recognise individual surface minds from the cockpit");
+            Assert.That(planet.x, Is.InRange(0.15f, 0.85f));
             while (Solar.Clock < game.Fall.began + game.Fall.duration - 1) yield return null;
             yield return ReworkShot("moon-approach");
             Assert.IsTrue(Player.Seated && Player.Cockpit.gameObject.activeInHierarchy, "Moon follow keeps the pilot at the windscreen");
             while (!game.Frontier.Collapsing) yield return null;
             Assert.IsTrue(Solar.Bodies[game.Fall.world].gameObject.activeSelf, "The flash starts on the still-visible planet");
+            Assert.IsFalse(shield != null && shield.gameObject.activeInHierarchy, "The moon breaks the planetary shield at impact");
             yield return ReworkShot("moon-contact");
             Assert.AreEqual(1, Solar.Bodies[Home].transform.localScale.x, 0.0001f, "The impact shot still shows the system at its normal scale");
             yield return Until(() => !Solar.Bodies[game.Fall.world].gameObject.activeSelf, 2);

@@ -34,6 +34,8 @@ namespace Infinigame
         public static bool UsingPad { get; private set; }
         public static bool KeyboardUsed { get; private set; }
 
+        public static bool ReturnPressed => Keyboard.current?.enterKey.wasPressedThisFrame == true || Keyboard.current?.numpadEnterKey.wasPressedThisFrame == true;
+
         public static Controls Read() => Read(false, false);
 
         public static Controls Read(bool flying, bool invertShipPitch)
@@ -69,7 +71,7 @@ namespace Infinigame
                 c.systemView = keys.tabKey.wasPressedThisFrame;
                 c.voice = keys.yKey.isPressed;
                 c.menu = keys.escapeKey.wasPressedThisFrame;
-                c.confirm = c.talk = keys.enterKey.wasPressedThisFrame && !keys.altKey.isPressed;
+                c.confirm = c.talk = ReturnPressed && !keys.altKey.isPressed;
                 c.up = keys.upArrowKey.wasPressedThisFrame || keys.wKey.wasPressedThisFrame;
                 c.down = keys.downArrowKey.wasPressedThisFrame || keys.sKey.wasPressedThisFrame;
                 c.menuAcross = (int)Axis(keys.rightArrowKey.wasPressedThisFrame || keys.dKey.wasPressedThisFrame, keys.leftArrowKey.wasPressedThisFrame || keys.aKey.wasPressedThisFrame);

@@ -169,16 +169,20 @@ namespace Infinigame
         public bool Seated => flying && (!chase || game.Fall.active || game.Frontier.Whiteout > 0) && !SystemView;
         public bool ThirdPerson => !flying && chase && !DeviceControls.VR;
 
+        bool CanDrop => Has(Gear.Thrusters) && !walker.grounded && !walker.swimming && Body.kind == BodyKind.Rock && !Body.destroyed && Altitude > Walker.Adrift;
+
         // What the interact key would do right now, for the HUD. Landing is offered once there is ground
         // near enough to land on, which a star or a giant's cloud tops never are.
-        public string Prompt => flying ? ship.landed ? "Leave ship" : landing || Autopilot || Body.kind != BodyKind.Rock || Altitude > Body.radius ? null : "Land"
-            : NearShip ? "Board ship" : null;
+        public string Prompt => flying && ship.landed ? "Leave ship" : !flying && NearShip ? "Board ship"
+            : !flying && walker.landing == SuitLanding.Descending ? "Cancel landing"
+            : (flying ? !landing && !Autopilot && Body.kind == BodyKind.Rock && Altitude <= Body.radius : CanDrop) ? "Land" : null;
 
         public void Init(SolarSystem solarSystem)
         {
             system = solarSystem;
             system.ReferenceChanged += (from, to) =>
             {
+                walker.landing = SuitLanding.Off;
                 system.Descriptor.Rebase(from, to, system.Clock, ref walker.position, ref walker.velocity);
                 system.Descriptor.Rebase(from, to, system.Clock, ref ship.position, ref ship.velocity);
                 quaternion turn = system.Descriptor.Turn(from, to, system.Clock);
@@ -414,6 +418,7 @@ namespace Infinigame
             riding = false;
             if (c.reload && Has(Gear.Stealth)) cloaked = !cloaked;
             cloaked &= Has(Gear.Stealth) && !flying && !c.fire;
+            if (flying || walker.grounded || !Has(Gear.Thrusters) || Body.destroyed) walker.landing = SuitLanding.Off;
             if (c.interact) Interact();
 
             // simulate in steps of at most 1/60 s so a slow frame cannot tunnel or overshoot
@@ -440,7 +445,10 @@ namespace Infinigame
                     }
                 }
             }
-            bool firingJets = !flying && Has(Gear.Thrusters) && (c.jump || !walker.grounded && (c.move.sqrMagnitude > 0 || InSpace && c.lift != 0));
+            bool suitLanding = walker.landing != SuitLanding.Off;
+            float jetDraw = suitLanding ? 2f : Has(Gear.Orbiter) ? 3f : 10f;
+            bool firingJets = !flying && Has(Gear.Thrusters) && (suitLanding ? energy >= jetDraw * frame
+                : c.jump || !walker.grounded && (c.move.sqrMagnitude > 0 || InSpace && c.lift != 0));
             bool boosting = flying && !Autopilot && !landing && c.sprint && (c.move.sqrMagnitude > 0 || c.lift != 0);
             if (Powered && !firingJets && !boosting) energy = math.min(MaxEnergy, energy + Suit.Recharge * game.Progression.Energy * frame);
             if (cloaked && !Suit.Spend(ref energy, 18 * frame)) cloaked = false;
@@ -530,9 +538,9 @@ namespace Infinigame
                     walker.fuel = energy > 0 ? Walker.JetpackFuel : 0;
                     Walker.Step(ref walker, new WalkerInput
                     {
-                        move = c.move, yaw = i == 0 ? math.radians(c.look.x) : 0f, jump = c.jump, sprint = c.sprint, space = InSpace && !walker.grounded, gaze = DeviceControls.VR ? (float3)view.transform.forward : float3.zero, lift = c.lift, bare = !Has(Gear.Thrusters) || energy < (Has(Gear.Orbiter) ? 3 : 10) * dt, riding = false, pitch = math.radians(pitch),
+                        move = c.move, yaw = i == 0 ? math.radians(c.look.x) : 0f, jump = c.jump, sprint = c.sprint, space = InSpace && !walker.grounded, levelFlight = DeviceControls.VR, lift = c.lift, bare = !Has(Gear.Thrusters) || energy < jetDraw * dt || suitLanding && !firingJets, pitch = math.radians(pitch),
                     }, Body, dt);
-                    if (Has(Gear.Thrusters) && !walker.grounded && (c.jump || math.lengthsq(c.move) > 0 || InSpace && c.lift != 0)) Suit.Spend(ref energy, (Has(Gear.Orbiter) ? 3 : 10) * dt);
+                    if (firingJets && !walker.grounded) Suit.Spend(ref energy, jetDraw * dt);
                     float3 up = math.normalizesafe(walker.position);
                     float ceiling = Body.GroundRadius(up) + (Has(Gear.Orbiter) ? Suit.Ceiling : Suit.SurfaceCeiling);
                     if (math.length(walker.position) > ceiling)
@@ -572,11 +580,21 @@ namespace Infinigame
             {
                 float3 up = math.normalizesafe(Position);
                 float3 offset = flying ? float3.zero : up * Combat.PersonRadius;
-                float3 resolved = game.Outpost.Resolve(before + offset, Position + offset, flying ? Combat.ShipRadius : Combat.PersonRadius, out bool hit) - offset;
+                float clearance = flying ? Combat.ShipRadius : Combat.PersonRadius;
+                float3 resolved = game.Outpost.Resolve(before + offset, Position + offset, clearance, out bool hit) - offset;
                 if (hit)
                 {
                     if (flying) { ship.position = resolved; Hurt(Combat.Graze(math.length(ship.velocity), hull), "Struck a tunnel wall"); ship.velocity *= 0.3f; }
                     else { walker.position = resolved; walker.velocity = (resolved - before) / math.max(frame, 1e-4f); walker.grounded = true; }
+                }
+                float3 centre = Position + offset;
+                float3 correction = Combat.StopAtMinds(game.Battle.Foes, before + offset, centre, clearance) - centre;
+                if (math.any(correction != 0))
+                {
+                    float3 normal = math.normalize(correction);
+                    float3 velocity = Velocity - normal * math.min(0, math.dot(Velocity, normal));
+                    if (flying) { ship.position += correction; ship.velocity = velocity; }
+                    else { walker.position += correction; walker.velocity = velocity; }
                 }
             }
             if (!flying && !game.Buried && game.Hermit.Near)
@@ -589,13 +607,17 @@ namespace Infinigame
                     walker.position = direction * math.max(math.length(walker.position), Body.GroundRadius(direction));
                 }
             }
-            if (frame > 0 && !flying && game.Outpost.LandingLocked && game.Outpost.Shield.Bounce(before, ref walker.position, ref walker.velocity, 0))
-                game.Notify("DESTROY THE SPINE TURRETS TO OPEN THE FIELD");
-            if (frame > 0 && game.Outpost.Shield.Bounce(shipBefore, ref ship.position, ref ship.velocity, Combat.ShipRadius))
+            var field = game.Outpost.Shield;
+            if (frame > 0 && !flying && (field.admitsExit || game.Outpost.LandingLocked) && field.Bounce(before, ref walker.position, ref walker.velocity, 0))
+            {
+                walker.landing = SuitLanding.Off;
+                game.Notify(field.admitsExit ? "PLANETARY SHIELD · A MOON IMPACT CAN BREAK IT" : "DESTROY THE SPINE TURRETS TO OPEN THE FIELD");
+            }
+            if (frame > 0 && field.Bounce(shipBefore, ref ship.position, ref ship.velocity, Combat.ShipRadius))
             {
                 ship.landed = landing = false; Destination = -1;
                 if (flying) Hurt(20, "Struck a shield"); else if (!game.GodMode) hull = math.max(1, hull - 20);
-                game.Outpost.Flash(); game.Notify("SHIP REPELLED · LAND OUTSIDE THE FIELD");
+                game.Outpost.Flash(); game.Notify(field.admitsExit ? "PLANETARY SHIELD · A MOON IMPACT CAN BREAK IT" : "SHIP REPELLED · LAND OUTSIDE THE FIELD");
             }
             walker.impact = ship.impact = 0f;
             // heat: a star cooks a ship that comes close, a giant one that sinks into it, and a furnace world anyone who steps outside
@@ -822,6 +844,8 @@ namespace Infinigame
             }
             if (!flying && !ThirdPerson && !SystemView)
             {
+                float3 chest = walker.position + math.normalizesafe(walker.position) * Combat.PersonRadius;
+                view.transform.position = Combat.StopAtMinds(game.Battle.Foes, chest, (float3)view.transform.position + system.Anchor, 0.16f) - system.Anchor;
                 if (DeviceControls.VR)
                 {
                     motion.FitTrackedHead(traveller.InverseTransformVector(view.transform.position - TrackingPosition), hipDrop);
@@ -851,7 +875,9 @@ namespace Infinigame
 
         void Interact()
         {
-            if (!flying && NearShip) { if (captive) { game.PartyObjective(Feat.CatchARide); game.Advance(); } recall = false; (flying, riding) = (true, false); }
+            if (!flying && NearShip) { if (captive) { game.PartyObjective(Feat.CatchARide); game.Advance(); } recall = false; walker.landing = SuitLanding.Off; (flying, riding) = (true, false); }
+            else if (!flying && walker.landing == SuitLanding.Descending) walker.landing = SuitLanding.Braking;
+            else if (!flying && CanDrop) walker.landing = SuitLanding.Descending;
             else if (flying && ship.landed)
             {
                 float3 forward = math.rotate(ship.rotation, new float3(0, 0, 1));

@@ -311,9 +311,10 @@ namespace Infinigame.Tests
             Assert.IsTrue(game.Outpost.ClearOfDemolition);
             Assert.IsNull(game.Goal, "Once clear, the visor should not send you back into the blast");
             var counter = charge.GetComponentsInChildren<TextMesh>().Single(t => t.text.Contains("ARMED"));
+            StringAssert.Contains("15 s", counter.text);
             Solar.RestoreClock(Solar.Clock + 14.5);
             game.Outpost.Tick();
-            StringAssert.Contains("6 s", counter.text);
+            StringAssert.Contains("1 s", counter.text);
             var handle = charge.transform.Find("Arming lever");
             Assert.IsNotNull(handle);
             Assert.Greater(Quaternion.Angle(Quaternion.identity, handle.localRotation), 40);
@@ -445,6 +446,13 @@ namespace Infinigame.Tests
                 tree = seen.Single(s => s.name == "conifer tree" && math.distance(math.normalize(s.foot), up) < 0.00001f);
                 Assert.AreEqual(floor - 0.1f, math.length(tree.foot), 0.08f);
             }
+            var cave = new Burrow { origin = tree.foot, rotation = quaternion.LookRotationSafe(World(up), up) };
+            Solar.Bodies[Home].SealBurrow(cave);
+            seen.Clear(); scatter.Collect(tree.foot, seen);
+            Assert.IsFalse(seen.Any(plant => cave.ClearsVegetation(plant.foot)), "Clear existing vegetation before carving the tunnel");
+            yield return Seconds(0.3f);
+            seen.Clear(); scatter.Collect(tree.foot, seen);
+            Assert.IsFalse(seen.Any(plant => cave.ClearsVegetation(plant.foot)), "Streaming cannot repopulate the burrow");
         }
 
         [UnityTest] public IEnumerator SuitWeaponsAimFromDistinctRightWristPorts()
@@ -532,6 +540,10 @@ namespace Infinigame.Tests
                     }
                     yield return null;
                     Straight(sight);
+                    game.Battle.PointWristSight(0.32f);
+                    game.Battle.SendMessage("LateUpdate");
+                    Straight(sight);
+                    Assert.AreEqual(0.32f, Vector3.Distance(sight.GetPosition(0), sight.GetPosition(1)), 0.002f);
                     if (gear == Gear.BackMissiles) continue;
                     var targets = game.Battle.Foes;
                     targets.Clear();
@@ -652,13 +664,13 @@ namespace Infinigame.Tests
             Player.flying = true;
             var stick = new DeviceControls.Controller { axis = new Vector2(0.6f, 0.8f) };
             var flight = devices.ReadControllers(stick, default);
-            Assert.AreEqual(0, flight.roll); Assert.Greater(flight.look.x, 0); Assert.AreEqual(0, flight.lift); Assert.AreEqual(0.8f, flight.move.y);
+            Assert.AreEqual(0.6f, flight.roll); Assert.AreEqual(0, flight.look.x); Assert.AreEqual(0, flight.lift); Assert.AreEqual(0.8f, flight.move.y);
             stick.axis = Vector2.up;
             stick.grip = true;
             Assert.IsFalse(devices.ReadControllers(stick, default).sprint);
             stick.trigger = true; stick.grip = false;
             var roll = devices.ReadControllers(stick, new DeviceControls.Controller { axis = Vector2.one });
-            Assert.Greater(roll.look.sqrMagnitude, 0); Assert.AreEqual(1, roll.roll); Assert.IsTrue(roll.sprint);
+            Assert.Greater(roll.look.sqrMagnitude, 0); Assert.AreEqual(0, roll.roll); Assert.IsTrue(roll.sprint);
         }
         [UnityTest] public IEnumerator ASingleEscortCrossesWaterAndKeepsItsDistance()
         {
@@ -680,7 +692,7 @@ namespace Infinigame.Tests
             Player.walker.position = destination * (Body.SeaRadius + 2);
             Player.walker.forward = math.normalize(Walker.Project(heading, destination)); Player.walker.velocity = float3.zero;
             var front = game.Frontier.Local;
-            front.factory = front.shipyard = true; front.dogs = 12; front.ships = 4;
+            front.factory = true; front.dogs = 12;
             game.Colonies.RemoveAll(colony => colony.world == Home && colony.region == front.region);
             game.Colonies.Add(new Colony { world = Home, region = front.region, site = site });
             game.Frontier.CallDogs();
@@ -704,7 +716,7 @@ namespace Infinigame.Tests
             yield return null;
             Assert.IsNull(GameObject.Find("Robodog escort"));
             Assert.IsNull(game.Frontier.FollowingDog);
-            Assert.AreEqual(1, Object.FindObjectsByType<Transform>().Count(t => t.name == "Fleet escort"));
+            Assert.IsNull(GameObject.Find("Fleet escort"), "Earth factories cannot launch ships");
             Player.flying = false;
             for (int i = 0; i < 120; i++) step(1f / 30);
             yield return null;
@@ -796,8 +808,8 @@ namespace Infinigame.Tests
             StringAssert.Contains("FACTORY BUILT", game.Frontier.FactoryHint(0));
             for (int region = 0; region < 3; region++) { var front = game.Frontier.State(Home, region); front.aliens = 0; front.factory = front.mindDead = true; }
             game.Colonies.Add(new Colony { world = Home, region = game.Frontier.Region(Home, Player.Position), site = Player.Position });
-            Assert.IsTrue(game.Frontier.CanBuild(1));
-            Assert.AreEqual("Upgrade to shipyard", game.Frontier.Construction);
+            Assert.IsFalse(game.Frontier.CanBuild(1));
+            Assert.AreEqual("Robodog factory built", game.Frontier.Construction);
             Assert.IsFalse(game.Frontier.CanBuild(2));
         }
         [UnityTest] public IEnumerator RefinementQualitySettingsKeepSixtyFrames()
@@ -829,6 +841,9 @@ namespace Infinigame.Tests
             Assert.IsFalse((bool)visible.Invoke(device, new object[] { 13 }), "Cloak needs its equipment");
             Assert.IsNotNull(GameObject.Find("Move joystick"));
             Assert.IsNotNull(GameObject.Find("Look joystick"));
+            var tools = GameObject.Find("Touch controls/Touch 3");
+            Assert.AreEqual("TOOLS", tools.GetComponentInChildren<UnityEngine.UI.Text>().text);
+            Assert.IsNotNull(tools.transform.Find("Wrist display"));
         }
         [UnityTest] public IEnumerator BurrowDemolitionCoreRestsBehindTheMind()
         {

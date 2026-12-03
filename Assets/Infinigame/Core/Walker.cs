@@ -3,13 +3,15 @@ using Unity.Mathematics;
 
 namespace Infinigame.Core
 {
+    public enum SuitLanding { Off, Descending, Braking }
+
     public struct WalkerInput
     {
         public float2 move; // x strafe, y forward
         public float yaw; // radians to turn this step, positive to the right
         public bool jump, sprint; // holding jump in the air fires the jetpack
         public bool space;
-        public float3 gaze; // tracked headset direction in the body's frame, when available
+        public bool levelFlight; // steer along the horizon and lift away from the body
         public float lift;
         public bool bare; // with nothing on their back, so that holding jump in the air does nothing
         public bool riding; // on the bike: far faster, and it goes only where it points
@@ -26,6 +28,7 @@ namespace Infinigame.Core
         // The hardest landing since this was last cleared: speed into the ground, m/s.
         public float impact;
         public bool grounded, swimming;
+        public SuitLanding landing;
     }
 
     // First-person movement on a sphere: the ground is the terrain height function itself,
@@ -34,7 +37,7 @@ namespace Infinigame.Core
     {
         public const float EyeHeight = 1.7f, JumpSpeed = 6f, Acceleration = 60f, AirAcceleration = 10f, BikeAcceleration = 12f;
         public const float JetpackFuel = 1.5f, JetpackRecharge = 0.75f, JetpackSpeed = 14f;
-        // How far off the ground the pack starts to fly its wearer wherever they look, how hard, and how fast it will fly them straight down.
+        // Air steering engages above this height and limits the speed of a powered descent.
         public const float Adrift = 5f, AdriftThrust = 20f, SoftLanding = 8f;
         public const float SwimSpeed = 3f, FloatDepth = 1.3f, StepDown = 0.4f;
         const float WalkableSlope = 0.42f; // cosine of 65 degrees: anything gentler can be scrambled up
@@ -61,11 +64,11 @@ namespace Infinigame.Core
             float r = math.length(s.position);
             bool jumped = false;
             float3 aimForward = s.forward * math.cos(input.pitch) + up * math.sin(input.pitch);
-            float3 sight = math.normalizesafe(input.gaze, aimForward);
-            if (input.space && !input.bare && !input.riding)
+            // The tracked stick is already mapped to a horizontal heading by the controller.
+            float3 steering = input.levelFlight ? heading : aimForward * move.y + math.cross(up, s.forward) * move.x;
+            if (input.space && s.landing == SuitLanding.Off && !input.bare && !input.riding)
             {
-                float3 wish = (math.lengthsq(input.gaze) > 0 ? math.normalizesafe(Project(sight, up), s.forward) : aimForward) * move.y + math.cross(up, s.forward) * move.x;
-                wish += input.jump ? sight : up * input.lift;
+                float3 wish = steering + (input.jump ? (input.levelFlight ? up : aimForward) : up * input.lift);
                 wish /= math.max(1, math.length(wish));
                 s.velocity = MoveTowards(s.velocity, wish * (input.sprint ? 65 : 28), 22 * dt);
                 s.position += s.velocity * dt;
@@ -81,9 +84,22 @@ namespace Infinigame.Core
                 return;
             }
 
-            bool directedBurn = !s.grounded && s.height > Adrift && input.jump && !input.bare && s.fuel > 0 && (math.lengthsq(input.gaze) > 0 || math.dot(sight, up) < -0.15f);
             s.swimming = body.SeaRadius > 0 && r + EyeHeight < body.SeaRadius && !body.Dry(s.position);
-            if (s.grounded)
+            if (s.landing != SuitLanding.Off && !input.bare)
+            {
+                // Leave room to brake above the terrain, irrespective of the local gravity.
+                float target = 0;
+                if (s.landing == SuitLanding.Descending)
+                {
+                    float height = math.max(0, r - Combat.Surface(body, s.position));
+                    target = -math.clamp(math.sqrt(2f * 18f * height), 2f, 60f);
+                }
+                float vertical = math.dot(s.velocity, up);
+                vertical += math.clamp(target - vertical, -30f * dt, 36f * dt);
+                s.velocity = MoveTowards(level, heading * JetpackSpeed, AdriftThrust * dt) + up * vertical;
+                if (s.landing == SuitLanding.Braking && vertical >= 0) s.landing = SuitLanding.Off;
+            }
+            else if (s.grounded)
             {
                 // climbing costs up to two fifths of your pace, going down costs nothing
                 float pace = (input.riding ? Tuning.BikeSpeed : input.sprint ? Tuning.SprintSpeed : Tuning.WalkSpeed) * (1f - 0.4f * math.saturate(math.dot(heading, -s.ground) / 0.9f));
@@ -109,23 +125,16 @@ namespace Infinigame.Core
                 float wish = burning ? JetpackSpeed : Tuning.WalkSpeed, room = wish - math.dot(level, heading), pull = math.length(body.GravityAt(s.position));
                 if (!input.bare && !input.riding && s.height > Adrift)
                 {
-                    // Above the ground, a tracked burn follows the headset and counters local gravity.
-                    float3 aim = directedBurn ? sight : math.normalizesafe(sight * move.y + math.cross(up, s.forward) * move.x);
+                    float3 aim = math.normalizesafe(steering);
                     float most = math.lerp(math.min(JetpackSpeed, 0.6f * math.sqrt(pull * r)), SoftLanding, math.saturate(-math.dot(aim, up)));
                     float3 push = aim * math.clamp(most - math.dot(s.velocity, aim), 0f, AdriftThrust * dt);
-                    if (directedBurn)
-                    {
-                        s.velocity -= body.GravityAt(s.position) * dt;
-                        s.velocity += push;
-                        s.fuel -= dt;
-                    }
-                    else s.velocity += push - up * math.max(0f, math.dot(push, up) - 0.6f * pull * dt);
+                    s.velocity += push - up * math.max(0f, math.dot(push, up) - 0.6f * pull * dt);
                 }
                 else if (math.lengthsq(move) > 0f && room > 0f && !input.riding && math.length(s.velocity) < math.min(2f * wish, 0.6f * math.sqrt(pull * r)))
                     s.velocity += heading * math.min(room, (burning ? 2f : 1f) * AirAcceleration * dt);
             }
 
-            if (!s.grounded && input.jump && !jumped && !directedBurn && !input.bare && s.fuel > 0f)
+            if (s.landing == SuitLanding.Off && !s.grounded && input.jump && !jumped && !input.bare && s.fuel > 0f)
             {
                 // thrust scales with local gravity: a strong hop anywhere, never an escape from a moon
                 s.velocity += up * ((math.length(body.GravityAt(s.position)) + 4f) * dt);
@@ -139,9 +148,10 @@ namespace Infinigame.Core
             float gap = math.length(s.position) - body.GroundRadius(up);
             bool touching = gap <= 0f || (s.grounded && !jumped && gap < StepDown);
             s.height = touching ? 0f : gap;
-            if (touching) s.fuel = math.min(JetpackFuel, s.fuel + JetpackRecharge * dt);
+            if (touching || s.swimming) s.landing = SuitLanding.Off;
             if (touching)
             {
+                s.fuel = math.min(JetpackFuel, s.fuel + JetpackRecharge * dt);
                 s.position = up * body.GroundRadius(up);
                 s.ground = body.GroundNormal(up);
                 // too steep to stand on: stay in contact but keep sliding, except in the shallows

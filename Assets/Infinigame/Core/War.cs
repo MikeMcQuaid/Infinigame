@@ -29,6 +29,17 @@ namespace Infinigame.Core
             float gap = math.distance(position, target);
             return position + math.normalizesafe(target - position) * math.min(gap, math.max(120, math.length(leaderVelocity) + math.min(Autopilot.Speed, gap * 0.8f)) * dt);
         }
+        // Match the leader inside a loose formation. Curved approaches bleed speed before arrival.
+        public static float3 EscortVelocity(float3 velocity, float3 offset, float3 leaderVelocity, float3 up, float age, float dt)
+        {
+            float gap = math.length(offset);
+            float3 direction = math.normalizesafe(offset);
+            float closing = math.clamp(gap - 70, 0, Autopilot.Speed);
+            float3 side = math.normalizesafe(math.cross(up, direction));
+            float3 desired = leaderVelocity + direction * (closing - math.max(0, 35 - gap) * 1.6f)
+                + side * (math.sin(age * 0.32f) * math.min(35, closing * 0.4f));
+            return Walker.MoveTowards(velocity, desired, math.max(80, math.length(desired - velocity) * 2) * dt);
+        }
         public static Front Create(int world, int depth, int rank) => new Front
         {
             world = world, depth = depth, rank = rank,

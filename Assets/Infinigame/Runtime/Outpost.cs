@@ -24,9 +24,9 @@ namespace Infinigame
         public int OuterLeft => game.Battle.Foes.Count(foe => foe.outerGuard && foe.stationary && foe.health > 0);
         public float Demolition => (float)game.Ruins.Where(ruin => ruin.detonates > 0 && !ruin.destroyed).Select(ruin => math.max(0, ruin.detonates - game.System.Clock)).DefaultIfEmpty(0).Min();
         Transform equipment, equipmentLid;
-        internal Colony RegionalFactory => (stage >= Campaign.ThirdBurrow && stage < Campaign.Citadel
+        internal Colony RegionalFactory => (stage >= Campaign.Tower && stage < Campaign.Citadel
             ? game.Colonies.Find(colony => colony.world == World && game.Frontier.State(World, colony.region).shipyard) : null) ?? game.Colonies.Find(colony => colony.world == World && colony.region == (World == SolarSystemDescriptor.Home ? stage - Campaign.FirstBurrow : 0));
-        public bool AwaitingShipyard => SiteCleared && stage >= Campaign.ThirdBurrow && stage < Campaign.Citadel && RegionalFactory != null && !game.Frontier.State(World, RegionalFactory.region).shipyard;
+        public bool AwaitingShipyard => SiteCleared && stage >= Campaign.Tower && stage < Campaign.Citadel && RegionalFactory != null && !game.Frontier.State(World, RegionalFactory.region).shipyard;
         public float3 DeliverySite => RegionalFactory?.site ?? Exit;
         public bool EquipmentReady => SiteCleared && equipment != null;
         public bool Fallen => World >= 0 && Left == 0;
@@ -69,7 +69,9 @@ namespace Infinigame
         public Interior Rooms { get; private set; }
         public int GeometryVersion { get; private set; }
         public bool Open { get; private set; }
-        public Shield Shield => new Shield { centre = game.Stage == Campaign.Citadel && Rooms != null ? Core : Position, radius = game.Stage == Campaign.Citadel ? 22 : 45, active = World == game.CombatWorld && !Recovered && (game.Stage == Campaign.Citadel ? !Fallen && (Left > 1 || game.Battle.Foes.Any(foe => foe.stationary && foe.health > 0)) : stage >= Campaign.Tower && stage < Campaign.Citadel) };
+        public Shield Shield => game.Stage == Campaign.Won && !game.Fall.destroyed && game.CombatWorld == game.Fall.world
+            ? new Shield { active = true, admitsExit = true, radius = Moonfall.ShieldRadius(game.System.Descriptor.bodies[game.Fall.world]) }
+            : new Shield { centre = game.Stage == Campaign.Citadel && Rooms != null ? Core : Position, radius = game.Stage == Campaign.Citadel ? 22 : 45, active = World == game.CombatWorld && !Recovered && (game.Stage == Campaign.Citadel ? !Fallen && (Left > 1 || game.Battle.Foes.Any(foe => foe.stationary && foe.health > 0)) : stage >= Campaign.Tower && stage < Campaign.Citadel) };
         public bool LandingLocked => World == game.System.Reference && stage >= Campaign.Tower && stage < Campaign.Citadel && !Recovered && (!spawned || OuterLeft > 0);
 
         public bool Conceals(float3 observer, float3 contact)
@@ -84,6 +86,7 @@ namespace Infinigame
 
         public bool AtConsole => false;
         public float Escape { get; private set; }
+        const int DemolitionSeconds = 15;
         public float3 Core => Place(Rooms.core);
         sealed class Kept
         {
@@ -408,7 +411,7 @@ namespace Infinigame
             if (World < 0 || Recovered || stage == Campaign.Citadel) return;
             var ruin = game.Ruins.FirstOrDefault(item => item.stage == stage);
             if (ruin == null) { ruin = new Ruin { stage = stage }; game.Ruins.Add(ruin); }
-            ruin.detonates = game.System.Clock + 20;
+            ruin.detonates = game.System.Clock + DemolitionSeconds;
             recovered = ruin;
             Keep();
             game.Write();
@@ -463,7 +466,7 @@ namespace Infinigame
                     int seconds = (int)math.ceil(remaining);
                     if (seconds != site.seconds) site.counter.text = $"ARMED  {seconds} s";
                     site.seconds = seconds;
-                    float engaged = Mathf.SmoothStep(0, 1, (20 - (float)remaining) / 0.45f);
+                    float engaged = Mathf.SmoothStep(0, 1, (DemolitionSeconds - (float)remaining) / 0.45f);
                     site.lever.localRotation = Quaternion.Euler(68 * engaged, 0, 0);
                     if (site.world == game.System.Reference && CountdownBeat((float)remaining))
                         game.Sounds.Encounter(EncounterCue.Countdown, (float3)site.counter.transform.position + game.System.Anchor);

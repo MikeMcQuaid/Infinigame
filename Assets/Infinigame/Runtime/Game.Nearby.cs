@@ -12,8 +12,8 @@ namespace Infinigame
     public partial class Game
     {
         const string Nearby = "Multiplayer", AddressPage = "Join by address", NamePage = "Player name", PartyDifficulty = "Expedition difficulty";
-        public const int Protocol = 4;
-        const int Generator = 1;
+        public const int Protocol = 5;
+        public const int Generator = 4;
         [Serializable] public class Pilot
         {
             static readonly string[] symbols = { "◆", "●", "▲", "■" };
@@ -25,11 +25,12 @@ namespace Infinigame
             public bool hasShip, shipLanded, buried;
             public int dug;
             public quaternion rotation;
+            public TrackedSuit suit;
             public bool flying, idle;
             public float health, hull, energy, strike, pitch, waist;
             public string Label => symbols[seat] + " " + name;
             public bool Valid(int worlds) => !string.IsNullOrEmpty(name) && name.Length <= 24 && world >= 0 && world < worlds
-                && (uint)difficulty <= (int)Difficulty.Realistic && math.all(math.isfinite(at)) && math.lengthsq(at) < 1e24f
+                && (suit == null || suit.Valid) && (uint)difficulty <= (int)Difficulty.Realistic && math.all(math.isfinite(at)) && math.lengthsq(at) < 1e24f
                 && (!hasShip || math.all(math.isfinite(shipAt)) && math.lengthsq(shipAt) < 1e24f && math.abs(math.length(shipRotation.value) - 1) < 0.05f)
                 && math.all(math.isfinite(velocity)) && math.all(math.isfinite(rotation.value)) && math.abs(math.length(rotation.value) - 1) < 0.05f;
         }
@@ -58,7 +59,7 @@ namespace Infinigame
         {
             public uint seed;
             public int stage, kit, depth, left;
-            public bool cheated, gate, invulnerable;
+            public bool cheated, gate, invulnerable, shortEarthRoute, longEarthRoute;
             public int missionReset, mends, refits;
             public double clock;
             public Moonfall fall;
@@ -121,7 +122,13 @@ namespace Infinigame
                 if (area.foes != null) battle.foes.AddRange(area.foes);
                 if (area.bolts != null) battle.bolts.AddRange(area.bolts);
             }
-            if (record.recovery?.buried == true && burial == null) { rebuildingUnderground = true; CoverHole(); }
+            if (record.recovery?.buried == true)
+            {
+                float3 up = math.normalize(Player.walker.position);
+                System.Bodies[System.Reference].DigRecoveryHole(up);
+                Player.walker.position = up * System.ReferenceBody.GroundRadius(up);
+                if (burial == null) { rebuildingUnderground = true; CoverHole(); }
+            }
             if (burial != null) { burial.localPosition = Player.walker.position; burial.localRotation = Quaternion.LookRotation(Player.walker.forward, math.normalize(Player.Position)); }
             ApplyRecovery(record.recovery);
             Outpost.ApplyParty(record.left, record.escape, record.doors, record.guarded);
@@ -180,6 +187,7 @@ namespace Infinigame
         int advertised = -1;
         public bool Visiting => guest;
         public bool InParty => link.Hosting || guest;
+        public bool HasCrewmate => guest || Array.Exists(crewBooks, book => book != null);
         public bool WaitingForHost => guest && (hostPaused || !link.Connected);
         public IEnumerable<Pilot> Teammates => pilots.Where(p => p != null && p.seat != link.Seat);
         public string PartyStatus => WaitingForHost ? link.Connected ? "WAITING FOR HOST" : "HOST DISCONNECTED · LEAVE VIA MENU" : null;
@@ -195,6 +203,7 @@ namespace Infinigame
             missionReset = save.missionReset, mends = save.mends,
             hasShip = Player.ShipOverhead || Player.Has(Gear.Ship), shipAt = Player.ship.position, shipRotation = Player.ship.rotation, shipLanded = Player.ship.landed, buried = Buried, dug = dugHands,
             name = localName ?? save.party?.host?.name, seat = math.max(0, link.Seat), world = System.Reference, at = Player.Position, velocity = Player.Velocity,
+            suit = DeviceControls.VR && !Player.flying ? GetComponent<Arms>().CaptureSuit() : null,
             weapon = Player.Arm, hand = Player.PunchHand, strike = Player.BodyMotion.strike, pitch = Player.BodyMotion.aimPitch, waist = Player.BodyMotion.waistYaw,
             flying = Player.flying, idle = SimPaused, health = Player.health, hull = Player.hull, energy = Player.energy, difficulty = Challenge, damageRank = Progression.ranks[(int)Upgrade.Damage], rateRank = Progression.ranks[(int)Upgrade.FireRate], rotation = Player.flying ? Player.ship.rotation :
                 quaternion.LookRotationSafe(Player.walker.forward, math.normalizesafe(Player.Position, math.up()))
@@ -213,14 +222,14 @@ namespace Infinigame
             }
             book.berthSeed = Seed;
             return new Shared { hole = hole, homeBerth = book.homeBerth, robot = Hermit.Position, robotFacing = Hermit.Facing,
-                expedition = save.partyId, recovery = Opening, seed = Seed, depth = Depth, stage = Stage, kit = save.kit, clock = System.Clock, gate = save.gate,
+                expedition = save.partyId, shortEarthRoute = save.shortEarthRoute, longEarthRoute = save.longEarthRoute, recovery = Opening, seed = Seed, depth = Depth, stage = Stage, kit = save.kit, clock = System.Clock, gate = save.gate,
                 invulnerable = GodMode, missionReset = save.missionReset, mends = save.mends, refits = save.refits,
                 cheated = save.usedCheats || GodMode, fall = Fall, presence = Presence, colonies = Colonies, ruins = Ruins, host = LocalPilot(), left = Outpost.Left };
         }
 
         string[] NearbyItems()
         {
-            if (EditingPilot) return new[] { string.IsNullOrEmpty(draft) ? Page == NamePage ? "Type your name" : "Enter IPv4 address" : draft,
+            if (EditingPilot) return new[] { draft ?? "",
                 Page == NamePage ? "Save" : "Continue", "Back" };
             if (Page == PartyDifficulty) return Enum.GetNames(typeof(Difficulty)).Append("Back").ToArray();
             if (guest) return new[] { "Leave expedition", "Back" };
@@ -300,9 +309,13 @@ namespace Infinigame
             {
                 if (ch != '\b' && (ch == '<' || ch == '>' || char.IsControl(ch) || Page == AddressPage && (ch < '0' || ch > '9') && ch != '.')) continue;
                 if (selectText) { draft = ""; selectText = false; }
-                if (ch == '\b') { if (draft.Length > 0) draft = draft.Substring(0, draft.Length - 1); }
+                if (ch == '\b')
+                {
+                    if (draft.Length > 0) draft = draft.Remove(char.IsLowSurrogate(draft[draft.Length - 1]) && draft.Length >= 2 ? draft.Length - 2 : draft.Length - 1);
+                }
                 else if (draft.Length < (Page == AddressPage ? 15 : 24)) draft += ch;
             }
+            if (draft.Length > 0 && char.IsHighSurrogate(draft[draft.Length - 1])) draft = draft.Remove(draft.Length - 1);
             if (input.Length > 0) { Selected = 0; c.up = c.down = false; c.menuAcross = 0; status = null; }
             c.voice = c.cheats = false;
         }
@@ -380,7 +393,7 @@ namespace Infinigame
                 char kind = message[0]; string json = message.Substring(1);
                 if (link.Hosting)
                 {
-                    if (json.Length > 2048) { link.Drop(seat, "Invalid pilot message"); return; }
+                    if (json.Length > (kind == 'P' ? 4096 : 2048)) { link.Drop(seat, "Invalid pilot message"); return; }
                     if (kind == 'H' && crewBooks[seat] == null)
                     {
                         var h = JsonUtility.FromJson<Hello>(json);
@@ -399,7 +412,15 @@ namespace Infinigame
                         }
                         var initial = WorldState(seat);
                         if (book.seed == Seed && (book.stage == Stage || book.last?.buried == true) && book.last?.missionReset == save.missionReset && book.last.Valid(System.Bodies.Length) && book.last.health > 0 && book.last.hull > 0)
+                        {
                             initial.returning = book.last;
+                            if (book.last.buried)
+                            {
+                                var terrain = System.Bodies[book.last.world];
+                                float3 up = math.normalize(book.last.at);
+                                if (terrain.DigRecoveryHole(up)) book.last.at = up * terrain.Descriptor.GroundRadius(up);
+                            }
+                        }
                         Send(seat, 'W', initial); Send(seat, 'C', book);
                         for (int w = 0; w < System.Bodies.Length; w++) SendTerrain(seat, w);
                         return;
@@ -491,6 +512,8 @@ namespace Infinigame
             if (ruinsChanged) save.ruins = w.ruins;
             int priorKit = save.kit;
             save.homeBerth = w.homeBerth;
+            save.shortEarthRoute = w.shortEarthRoute;
+            save.longEarthRoute = w.longEarthRoute;
             save.stage = w.stage; save.kit = w.kit; save.clock = w.clock; save.gate = w.gate;
             save.usedCheats = w.cheated; save.presence = w.presence; save.colonies = w.colonies; save.fall = w.fall;
             GodMode = w.invulnerable;
@@ -505,7 +528,12 @@ namespace Infinigame
             if (refit) Player.fitted = Suit.Default(save.kit);
             else Player.fitted = (Player.fitted & save.kit) | (Suit.Default(save.kit) & ~priorKit);
             if (mend) Mend();
-            Frontier.Settle(); if (stageChanged) Stow();
+            Frontier.Settle();
+            if (stageChanged)
+            {
+                Stow();
+                if (Stage == Campaign.Won) Hermit.Remark(Hermit.Briefing);
+            }
         }
         [Serializable] class RuinsList { public List<Ruin> values; }
 
@@ -523,14 +551,10 @@ namespace Infinigame
             {
                 float angle = (i % 3 == 0 ? 0 : i % 3 == 1 ? -1 : 1) * 0.25f;
                 var spot = math.normalize(centre + (20 + 4 * (i / 3)) * math.rotate(quaternion.AxisAngle(up, angle), bearing));
-                if (body.blasts.Any(b => b.crater.w == 8 && math.distancesq(b.crater.xyz, spot) < 1e-12f))
-                    return spot * body.GroundRadius(spot);
-                if (body.GroundRadius(spot) > body.SeaRadius + 4 && terrain.Dig(spot, 8))
+                if (body.GroundRadius(spot) > body.SeaRadius + 1 && terrain.DigRecoveryHole(spot))
                     return spot * body.GroundRadius(spot);
             }
-            float rim = math.max(body.SeaRadius + 4, body.GroundRadius(direction));
-            terrain.Tunnel(direction * rim, 9);
-            terrain.Dig(direction, 8);
+            terrain.DigRecoveryHole(direction);
             return direction * body.GroundRadius(direction);
         }
 
@@ -698,16 +722,20 @@ namespace Infinigame
                 }
                 var figure = figures[i];
                 figure.gameObject.SetActive(true);
+                bool tracked = !p.flying && p.suit?.tracked == true;
                 if (!p.flying && figure.TryGetComponent(out MachineMotion motion))
                 {
+                    motion.crewPose = tracked ? p.suit : null;
+                    motion.lean = tracked ? (Vector3)p.suit.lean : Vector3.zero;
+                    motion.crouch = tracked ? p.suit.crouch : 0;
                     motion.speed = p.idle ? 0 : math.length(p.velocity);
                     motion.weapon = p.weapon; motion.strikingHand = math.clamp(p.hand, 0, 1);
                     motion.strike = math.saturate(p.strike); motion.aimPitch = math.clamp(p.pitch, -90, 90);
                     motion.waistYaw = math.clamp(p.waist, -85, 85);
                 }
-                Vector3 at = ScenePosition(p);
+                Vector3 at = ScenePosition(p) + (tracked ? (Vector3)p.suit.offset : Vector3.zero);
                 float t = replaced || (figure.position - at).sqrMagnitude > 10000 ? 1 : 1 - Mathf.Exp(-24 * Time.unscaledDeltaTime);
-                figure.SetPositionAndRotation(Vector3.Lerp(figure.position, at, t), Quaternion.Slerp(figure.rotation, p.rotation, t));
+                figure.SetPositionAndRotation(Vector3.Lerp(figure.position, at, t), Quaternion.Slerp(figure.rotation, tracked ? p.suit.feet : p.rotation, t));
             }
         }
         void BroadcastFrame()

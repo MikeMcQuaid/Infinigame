@@ -12,13 +12,13 @@ namespace Infinigame
         bool wakeSpoken;
         public float Elapsed { get; private set; }
         float looked;
-        float3 start;
+        int firstFootstep;
         public string Hint => game.Buried ? $"{(DeviceControls.VR ? "PUNCH UP ONCE WITH EACH HAND" : DeviceControls.Fire)} · {game.Wording("digOverhead")}  {game.Dug}/{Game.Digs}"
             : game.Visiting && game.Stage == Campaign.Buried ? "WAITING FOR THE HOST TO SURFACE"
             : game.Visiting && game.Stage == Campaign.Stranger ? Phase < 3 ? "HOST RESTORING SUITS" : Phase == 3 ? "HOST TESTING OPTICS" : Phase == 4 ? "HOST TESTING MOVEMENT" : "HOST ENGAGING FIRST FIGHTER"
             : game.Outpost.Demolition > 0 ? game.Wording(game.Outpost.ClearOfDemolition ? "waitForBlast" : "blastRadius")
             : game.Outpost.EquipmentReady ? DeviceControls.Use + " · " + game.Wording("collect")
-            : game.Outpost.SiteCleared ? DeviceControls.Key("B", "LT + D-PAD DOWN", "… / BUILD", "WRIST BUILD") + " · " + game.Outpost.FactoryOrder.ToUpperInvariant()
+            : game.Outpost.SiteCleared ? DeviceControls.Key("B", "LT + D-PAD DOWN", "TOOLS › BUILD", "WRIST BUILD") + " · " + game.Outpost.FactoryOrder.ToUpperInvariant()
             : game.Outpost.Fallen && game.Stage != Campaign.Citadel ? $"{DeviceControls.Use} · {game.Wording("armCoreHint")}"
             : game.Stage == Campaign.FirstBurrow ? !game.Outpost.Rooms.walls.Last().broken ? $"{DeviceControls.Fire} · {game.Wording("punchDoor")}" : $"{DeviceControls.Fire} · {game.Wording("punchMind")}"
             : game.Stage == Campaign.SecondBurrow ? game.Wording("branchHint")
@@ -41,7 +41,7 @@ namespace Infinigame
                 string line = phase == 1 ? "rescue" : phase == 3 ? "optics" : phase == 4 ? "legs" : phase == 5 ? "fighter" : null;
                 if (line != null) game.Hermit.Remark(game.Wording(line));
             }
-            if (phase == 4 && Phase != 4) start = game.Player.Position;
+            if (phase == 4 && Phase != 4) firstFootstep = game.Sounds.Footsteps;
             Phase = phase; Elapsed = elapsed;
         }
         public void Filter(ref Controls c)
@@ -86,11 +86,11 @@ namespace Infinigame
                 looked += c.look.magnitude;
                 if (Elapsed > 5 && !game.Speech.Speaking && (looked > 45 || DeviceControls.VR))
                 {
-                    Phase = 4; start = game.Player.Position;
+                    Phase = 4; firstFootstep = game.Sounds.Footsteps;
                     game.Hermit.Remark(game.Wording("legs"));
                 }
             }
-            if (Phase == 4 && math.distance(start, game.Player.Position) > 3 && !game.Speech.Speaking)
+            if (Phase == 4 && game.Sounds.Footsteps - firstFootstep >= 3)
             {
                 Phase = 5;
                 float3 point = game.Player.Position + game.Player.walker.forward * 18 + math.normalizesafe(math.cross(math.normalizesafe(game.Player.Position), game.Player.walker.forward)) * 12;

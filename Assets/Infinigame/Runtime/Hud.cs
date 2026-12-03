@@ -25,7 +25,7 @@ namespace Infinigame
         {
             ("ON FOOT", new[]
             {
-                "W A S D|Run", "Mouse|Look", "Space|Jump / hold to thrust", "W  aloft|Fly where you look", "Shift|Sprint", "F|Talk, take or board", "Click|Fire", "R|Toggle fitted cloak",
+                "W A S D|Run", "Mouse|Look", "Space|Jump / hold to thrust", "W  aloft|Fly where you look", "Shift|Sprint", "F|Talk, take, board or land", "Click|Fire", "R|Toggle fitted cloak",
                 "1 2 3 4 5|Select weapon", "B|Build at this site", "X|Scan what you face", "V|First or third person",
             }),
             ("IN THE SHIP", new[]
@@ -277,9 +277,9 @@ namespace Infinigame
             Stretch(Fill(controls.transform, centre, Vector2.zero, Vector2.zero, new Color(0.015f, 0.03f, 0.045f, 1f), Panel));
             var help = DeviceControls.VR ? new (string heading, string[] rows)[]
             {
-                ("SUIT", new[] { "Left stick|Move", "Right stick ◀ ▶|Snap turn", "Right stick ▲ ▼|Change weapon", "Left trigger|Jump / jetpack", "L stick click / grip|Sprint or boost", "Swing fist|Punch", "Right trigger|Fire / aim rail or missiles", "Release trigger|Fire aimed shot", "Right A|Take item / board", "R stick click|Engage cloak" }),
-                ("COCKPIT", new[] { "Left stick ▲ ▼|Thrust / reverse", "Left stick ◀ ▶|Steer", "Right stick ▲ ▼|Pitch", "Right stick ◀ ▶|Roll", "Left trigger|Boost", "Left A|Descend", "Right trigger|Fire / aim rail", "Right B|Cycle weapon", "Right A|Land / leave", "R stick click|Autopilot", "Hold left B|Cockpit pause menu" }),
-                ("MENUS", new[] { "Hold left B|Pause", "Either stick ▲ ▼|Move selection", "Either trigger / R A|Select row", "Point + trigger|Select button", "Right B|Go back", "Left / right stick|Pan / zoom map", "Tap left B|Expedition map", "Turn left wrist|Suit controls", "Wrist BUILD|Build at this site" }),
+                ("SUIT", new[] { "Left stick|Move / steer", "Right stick ◀ ▶|Snap turn", "Right stick ▲ ▼|Change weapon", "Left trigger|Jump / climb", "Left A|Descend in space", "L stick click / grip|Sprint or boost", "Swing fist|Punch", "Right trigger|Fire / aim rail or missiles", "Release trigger|Fire aimed shot", "Right A|Take / board / land", "R stick click|Engage cloak" }),
+                ("COCKPIT", new[] { "Left stick ▲ ▼|Thrust / reverse", "Left stick ◀ ▶|Roll", "Right stick ▲ ▼|Pitch", "Right stick ◀ ▶|Steer", "Left trigger|Boost", "Left A|Descend", "Right trigger|Fire / aim rail", "Right B|Cycle weapon", "Right A|Land / leave", "R stick click|Autopilot", "Hold left B|Cockpit pause menu" }),
+                ("MENUS", new[] { "Hold left B|Pause", "Either stick ▲ ▼|Move selection", "Either trigger / R A|Select row", "Point + trigger|Select button", "Right B|Go back", "Left / right stick|Pan / zoom map", "Tap left B|Expedition map", "Turn left wrist|Point or touch to use", "Wrist BUILD|Build at this site" }),
             } : Help;
             for (int column = 0; column < help.Length; column++)
             {
@@ -402,16 +402,16 @@ namespace Infinigame
             "W  aloft" => DeviceControls.Key(key, "LEFT STICK", "LEFT DRAG", "LEFT STICK"),
             "Shift" => DeviceControls.Key(key, "L3", "FULL DRAG", "EITHER GRIP"),
             "1 2 3 4 5" => DeviceControls.Key(key, "Y", "WEAPON", "R B / R STICK"),
-            "X" => DeviceControls.Key(key, "LT", "··· SCAN", "WRIST SCAN"),
+            "X" => DeviceControls.Key(key, "LT", "TOOLS › SCAN", "WRIST SCAN"),
             "Tab" => DeviceControls.Key(key, "VIEW", "MAP", "LEFT B"),
-            "T" => DeviceControls.Key(key, "D-PAD RIGHT", "RECALL", "RIGHT STICK"),
-            "B" => DeviceControls.Key(key, "LT + DOWN", "BUILD", "WRIST BUILD"),
-            "Return" => DeviceControls.Key(key, "LT + LEFT", "ROBOT", "WRIST ROBOT"),
-            "Y" => DeviceControls.Key(key, "LT + R3", "HOLD MIC", "WRIST MIC"),
-            "V" => DeviceControls.Key(key, "R3", "··· VIEW", "HEAD TRACKED"),
-            "R" => DeviceControls.Key(key, "LT + X", "··· CLOAK", "R STICK CLICK"),
+            "T" => DeviceControls.Key(key, "D-PAD RIGHT", "TOOLS › RECALL", "RIGHT STICK"),
+            "B" => DeviceControls.Key(key, "LT + DOWN", "TOOLS › BUILD", "WRIST BUILD"),
+            "Return" => DeviceControls.Key(key, "LT + LEFT", "TOOLS › ROBOT", "WRIST ROBOT"),
+            "Y" => DeviceControls.Key(key, "LT + R3", "TOOLS › HOLD MIC", "WRIST MIC"),
+            "V" => DeviceControls.Key(key, "R3", "TOOLS › VIEW", "HEAD TRACKED"),
+            "R" => DeviceControls.Key(key, "LT + X", "TOOLS › CLOAK", "R STICK CLICK"),
             "Esc" => DeviceControls.Key(key, "MENU / B", "MENU", "HOLD LEFT B"),
-            "Z" => DeviceControls.Key(key, "LT + Y", "··· ASSIST", "SHIP CONTROLS"),
+            "Z" => DeviceControls.Key(key, "LT + Y", "TOOLS › ASSIST", "SHIP CONTROLS"),
             "Q  E" => DeviceControls.Key(key, "LEFT STICK ◀ ▶", "AUTO", "LEFT STICK ◀ ▶"),
             _ => DeviceControls.Touch || DeviceControls.VR || DesktopControls.UsingPad || DeviceControls.Deck ? "SETTINGS" : key,
         };

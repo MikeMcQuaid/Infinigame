@@ -26,7 +26,7 @@ namespace Infinigame.Editor
                 "-mmacosx-version-min=10.15", "-install_name", "@rpath/libInfinigameVoice.dylib",
                 "-framework", "Foundation", "-framework", "AVFoundation", "-framework", "Speech",
                 "-framework", "GameKit", "-framework", "AppKit", "-framework", "CloudKit", "-framework", "Security",
-                "Assets/Plugins/iOS/InfinigameNearby.mm", "Assets/Plugins/iOS/InfinigameAchievements.mm", "Assets/Plugins/iOS/InfinigameCloud.mm", "Assets/Plugins/iOS/InfinigameVoice.mm", "-o", Path.Combine(plugins, "libInfinigameVoice.dylib"));
+                "Assets/Plugins/iOS/InfinigameTextEntry.mm", "Assets/Plugins/iOS/InfinigameNearby.mm", "Assets/Plugins/iOS/InfinigameAchievements.mm", "Assets/Plugins/iOS/InfinigameCloud.mm", "Assets/Plugins/iOS/InfinigameVoice.mm", "-o", Path.Combine(plugins, "libInfinigameVoice.dylib"));
         }
         [PostProcessBuild(100)] public static void Finish(BuildTarget target, string path)
         {

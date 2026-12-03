@@ -40,7 +40,7 @@ namespace Infinigame.Tests
             game.Outpost.Tick();
             if (stage >= Campaign.ThirdBurrow)
             {
-                Assert.IsTrue(game.Frontier.Local.shipyard);
+                Assert.AreEqual(stage >= Campaign.Tower, game.Frontier.Local.shipyard);
                 Assert.IsTrue(game.Outpost.EquipmentReady);
             }
             Assert.AreEqual(stage, game.Stage, "The equipment must be collected at the factory");

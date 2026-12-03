@@ -18,6 +18,11 @@ namespace Infinigame.Core
         public float3 origin;
         public quaternion rotation;
         public float3 Local(float3 point) => math.rotate(math.inverse(rotation), point - origin);
+        public bool ClearsVegetation(float3 foot)
+        {
+            var local = Local(foot);
+            return math.abs(local.x) < 17 && local.z > -40 && local.z < 54 && math.abs(local.y) < 90;
+        }
         public bool InPassage(float3 point)
         {
             float3 local = Local(point);
@@ -299,7 +304,7 @@ namespace Infinigame.Core
     {
         public float3 centre;
         public float radius;
-        public bool active;
+        public bool active, admitsExit;
         public bool Bounce(float3 from, ref float3 to, ref float3 velocity, float clearance)
         {
             var hull = this;
@@ -319,6 +324,7 @@ namespace Infinigame.Core
             float b = math.dot(offset, direction), d = b * b - math.lengthsq(offset) + radius * radius;
             if (d < 0) return false;
             float near = -b - math.sqrt(d), far = -b + math.sqrt(d);
+            if (admitsExit && near <= 0.001f) return false;
             float distance = near > 0.001f ? near : far;
             if (distance < 0.001f || distance > math.length(step)) return false;
             at = from + direction * distance;

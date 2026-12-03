@@ -1,4 +1,3 @@
-using System.Linq;
 using Infinigame.Core;
 using Unity.Mathematics;
 using UnityEngine;
@@ -12,6 +11,7 @@ namespace Infinigame
         Transform mount;
         LineRenderer beam;
         float cooldown, glow;
+        Quaternion heading = Quaternion.identity;
         int weapon;
         void Start()
         {
@@ -25,15 +25,24 @@ namespace Infinigame
         {
             if (mount == null || game.Visiting || !game.Ready || world != game.System.Reference) return;
             beam.enabled = Time.time < glow;
-            if (Time.deltaTime <= 0) return;
+            mount.localRotation = Quaternion.RotateTowards(mount.localRotation, heading, 110 * Time.deltaTime);
+            if (Time.deltaTime <= 0 || (cooldown -= Time.deltaTime) > 0) return;
+            cooldown = 0.35f;
             float3 from = (float3)mount.TransformPoint(new Vector3(0, 2.6f, 2.8f)) + game.System.Anchor;
             var body = game.System.ReferenceBody;
             float air = body.radius * Shapes.AirTop(body);
-            var target = game.Battle.Foes.Where(foe => !foe.friendly && foe.kind != FoeKind.Mind && foe.health > 0 && math.lengthsq(foe.position) <= air * air && math.distance(foe.position, from) < 400).OrderBy(foe => math.distancesq(foe.position, from)).FirstOrDefault();
+            Foe target = default;
+            float nearest = 400 * 400;
+            foreach (var foe in game.Battle.Foes)
+            {
+                float distance = math.distancesq(foe.position, from);
+                if (distance >= nearest || foe.friendly || foe.protectedCore || foe.kind == FoeKind.Mind || foe.health <= 0
+                    || math.lengthsq(foe.position) > air * air || body.Dry(foe.position) || !game.Battle.ClearShot(from, foe.position)) continue;
+                nearest = distance; target = foe;
+            }
             if (target.health <= 0) return;
             Vector3 direction = transform.InverseTransformDirection(target.position - from);
-            mount.localRotation = Quaternion.RotateTowards(mount.localRotation, Quaternion.LookRotation(new Vector3(direction.x, 0, direction.z)), 110 * Time.deltaTime);
-            if ((cooldown -= Time.deltaTime) > 0 || game.Outpost.Shield.Blocks(from, target.position - from, out _)) return;
+            heading = Quaternion.LookRotation(new Vector3(direction.x, 0, direction.z));
             var gun = Combat.Arms[weapon++ % Combat.Arms.Length];
             gun.damage *= game.Frontier.State(world, game.Frontier.Region(world, transform.localPosition)).mindDead ? 1 : 0.15f;
             gun.airOnly = false;

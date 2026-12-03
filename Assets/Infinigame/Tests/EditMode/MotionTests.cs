@@ -45,25 +45,29 @@ namespace Infinigame.Tests
             Assert.Greater(math.dot(math.normalize(walker.velocity), aim), 0.999f);
         }
 
-        [Test] public void SpaceJetpackUsesTrackedHeadDirectionIndependentlyOfBodyHeading()
+        [TestCase(0, 1)] [TestCase(1, 1)] [TestCase(-1, 0)] [TestCase(0, -1)]
+        public void SpaceJetpackSeparatesHeadsetStickSteeringFromLift(int forward, int lift)
         {
             var body = World.Moon;
             float3 up = World.Land(body);
             var walker = Walker.Spawn(body, up, World.Tangent(up));
             walker.position += up * 100;
-            float3 gaze = math.normalize(math.cross(up, walker.forward) - up);
-            Walker.Step(ref walker, new WalkerInput { jump = true, lift = 1, space = true, gaze = gaze }, body, World.Dt);
-            Assert.Greater(math.dot(math.normalize(walker.velocity), gaze), 0.999f);
+            var heading = walker.forward;
+            Walker.Step(ref walker, new WalkerInput { space = true, move = new float2(0, forward), jump = lift > 0,
+                lift = lift, pitch = -1.55f, levelFlight = true }, body, World.Dt);
+            Assert.Greater(math.dot(math.normalize(walker.velocity), math.normalize(heading * forward + up * lift)), 0.999f);
         }
 
-        [Test] public void LookingDownKeepsJetThrustThroughTheApproachToLuna()
+        [TestCase(false)] [TestCase(true)]
+        public void LookingDownWhileLiftingAboveLunaStillClimbs(bool headset)
         {
             var body = World.Moon;
             float3 up = World.Land(body);
             var walker = Walker.Spawn(body, up, World.Tangent(up));
             walker.height = 20; walker.position += up * walker.height; walker.grounded = false;
-            Walker.Step(ref walker, new WalkerInput { jump = true, lift = 1, gaze = -up }, body, World.Dt);
-            Assert.Less(math.dot(walker.velocity, up), -0.1f);
+            Walker.Step(ref walker, new WalkerInput { jump = true, pitch = -1.55f, levelFlight = headset }, body, World.Dt);
+            Assert.Greater(math.dot(walker.velocity, up), 0);
+            Assert.Less(math.length(Walker.Project(walker.velocity, up)), 0.001f);
         }
 
         static WalkerState Spawn(BodyDescriptor body, out float3 direction)
@@ -213,6 +217,30 @@ namespace Infinigame.Tests
             float carried = Along();
             for (float t = 0; t < 0.4f && !s.grounded; t += World.Dt) Walker.Step(ref s, new WalkerInput { move = new float2(0, 1) }, World.Planet, World.Dt);
             Assert.GreaterOrEqual(Along(), carried - 0.5f);
+        }
+
+        [TestCase(true)] [TestCase(false)]
+        public void SuitFastDropReversesAClimbSteersAndBrakesForTouchdown(bool moon)
+        {
+            var body = moon ? World.Moon : World.Planet;
+            var s = Spawn(body, out float3 up);
+            s.position += up * 350;
+            s.height = 350;
+            s.grounded = false;
+            s.landing = SuitLanding.Descending;
+            s.velocity = up * 24;
+            float fastest = 0;
+            for (float t = 0; t < 15 && !s.grounded; t += World.Dt)
+            {
+                var input = new WalkerInput { space = s.height > 80, move = new float2(t < 2 ? 1 : 0, 0), pitch = 1.4f };
+                Walker.Step(ref s, input, body, World.Dt);
+                fastest = math.max(fastest, -math.dot(s.velocity, math.normalize(s.position)));
+            }
+            Assert.IsTrue(s.grounded);
+            Assert.AreEqual(SuitLanding.Off, s.landing);
+            Assert.That(fastest, Is.InRange(55f, 61f));
+            Assert.Greater(math.distance(up, math.normalize(s.position)) * body.radius, 5, "The stick still steers the descent");
+            Assert.Less(s.impact, Walker.SoftLanding, "Brake before contact");
         }
 
         [Test]
