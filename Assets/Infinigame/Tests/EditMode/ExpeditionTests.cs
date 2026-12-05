@@ -129,6 +129,15 @@ namespace Infinigame.Tests
             Assert.AreEqual(0, Gap(launch + 10), 0.01);
             Assert.IsTrue(fall.Finished(launch + 10));
         }
+        [TestCase(false)] [TestCase(true)] public void DistantMoonEntersViewOfShieldWorldBeforeImpact(bool beyond)
+        {
+            var system = beyond ? SolarSystemDescriptor.Beyond(2) : SolarSystemDescriptor.Generate(1);
+            var fall = new Moonfall { moon = Campaign.World(system, Campaign.Tower), world = system.bodies[Campaign.FinalMoon(system)].orbit.parent, began = 200 };
+            double time = fall.began + fall.duration - 3.5;
+            double clearance = math.distance(system.OrbitalPosition(fall.world, time), fall.Position(system, time))
+                - system.bodies[fall.moon].radius - system.bodies[fall.world].radius;
+            Assert.That(clearance, Is.InRange(1, 3 * system.bodies[fall.world].radius));
+        }
         [Test] public void LevelsCarryExperienceAndRequireEarnedXP()
         {
             var progress = new Progression { experience = 140 };

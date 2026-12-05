@@ -14,6 +14,18 @@ namespace Infinigame
         readonly Transform[,] bones = new Transform[5, 3];
         readonly float[] curls = { 0.78f, 0.78f, 0.78f, 0.78f, 0.78f };
 
+        public int PackedCurls
+        {
+            get
+            {
+                int packed = 0;
+                for (int i = 0; i < curls.Length; i++) packed |= Mathf.RoundToInt(curls[i] * 15) << (i * 4);
+                return packed;
+            }
+        }
+
+        public Vector3 IndexTip => bones[1, 2].TransformPoint(0, 0, 0.0364f);
+
         void Awake()
         {
             for (int digit = 0; digit < 5; digit++)

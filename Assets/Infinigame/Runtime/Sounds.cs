@@ -21,6 +21,7 @@ namespace Infinigame
         AudioSource engine, bike, whine, wind, rain, jetpack, beam, effects, charge, mind;
         AudioClip[] booms, bigBooms, thuds, steps, digs;
         AudioClip chime, warp, alarm, engage, hurt, reload, dryFire, nuke, last;
+        public int Footsteps { get; private set; }
         float stride, riding, dose, lastFuel, lastHurt = float.MinValue;
         int turn, step;
 
@@ -115,6 +116,7 @@ namespace Infinigame
             stride += speed * Time.deltaTime;
             if (stride < 2.2f) return;
             stride = 0f;
+            Footsteps++;
             // never the same footfall twice running
             step = (step + UnityEngine.Random.Range(1, steps.Length)) % steps.Length;
             Play(steps[step], Mix.Step * UnityEngine.Random.Range(0.67f, 1f), 0.06f);

@@ -19,9 +19,47 @@ namespace Infinigame.Tests
                 {
                     float3 from = Campaign.Site(system, stage - 1), to = Campaign.Site(system, stage);
                     float distance = math.distance(from * home.GroundRadius(from), to * home.GroundRadius(to));
-                    Assert.LessOrEqual(distance + (stage >= 2 ? 36 : 0), stage <= 2 ? 300 : 800, $"seed {seed}, mission {stage}");
+                    if (stage == Campaign.ThirdBurrow)
+                    {
+                        float arc = home.radius * math.acos(math.clamp(math.dot(from, to), -1, 1));
+                        Assert.That(arc, Is.InRange(715f, 920f), $"surface distance for seed {seed}");
+                    }
+                    Assert.LessOrEqual(distance + (stage >= 2 ? 36 : 0), stage == Campaign.ThirdBurrow ? 980 : stage <= 2 ? 300 : 800, $"seed {seed}, mission {stage}");
                 }
             }
+        }
+
+        [Test]
+        public void ExistingEarthExpeditionsKeepTheirThirdBurrow()
+        {
+            var old = SolarSystemDescriptor.Generate(1);
+            old.shortEarthRoute = true;
+            var fresh = SolarSystemDescriptor.Generate(1);
+            Assert.AreEqual(Campaign.Site(old, Campaign.SecondBurrow), Campaign.Site(fresh, Campaign.SecondBurrow));
+            float distance = math.distance(Campaign.Site(old, Campaign.SecondBurrow), Campaign.Site(old, Campaign.ThirdBurrow)) * old.bodies[SolarSystemDescriptor.Home].radius;
+            Assert.Less(distance, 800);
+            Assert.AreNotEqual(Campaign.Site(old, Campaign.ThirdBurrow), Campaign.Site(fresh, Campaign.ThirdBurrow));
+            var previousBuild = SolarSystemDescriptor.Generate(1);
+            previousBuild.longEarthRoute = true;
+            float3 second = Campaign.Site(previousBuild, Campaign.SecondBurrow), third = Campaign.Site(previousBuild, Campaign.ThirdBurrow);
+            float arc = previousBuild.bodies[SolarSystemDescriptor.Home].radius * math.acos(math.dot(second, third));
+            Assert.AreEqual(1572.49f, arc, 1f);
+        }
+
+        [Test]
+        public void LivingMindBlocksApproachButAllowsSlidingAndLeaving()
+        {
+            var foes = new System.Collections.Generic.List<Foe> { new Foe { kind = FoeKind.Mind, health = 1, size = 2 } };
+            var from = new float3(-5, 0, 0);
+            var hit = Combat.StopAtMinds(foes, from, -from, 0.5f);
+            Assert.AreEqual(-2.5f, hit.x, 0.05f);
+            var slide = Combat.StopAtMinds(foes, hit, hit + new float3(1, 0, 1), 0.5f);
+            Assert.Greater(slide.z, 0.9f);
+            Assert.GreaterOrEqual(math.length(slide), 2.5f);
+            Assert.AreEqual(from, Combat.StopAtMinds(foes, hit, from, 0.5f));
+            Assert.GreaterOrEqual(math.length(Combat.StopAtMinds(foes, float3.zero, float3.zero, 0.5f)), 2.5f);
+            foes[0] = new Foe { kind = FoeKind.Mind, health = 0, size = 2 };
+            Assert.AreEqual(-from, Combat.StopAtMinds(foes, from, -from, 0.5f));
         }
 
         [Test]

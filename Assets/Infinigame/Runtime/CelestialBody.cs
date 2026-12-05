@@ -136,7 +136,10 @@ namespace Infinigame
         public void SealBurrow(Burrow burrow)
         {
             if (!Descriptor.burrows.Any(existing => math.distancesq(existing.origin, burrow.origin) < 1))
+            {
                 Descriptor.burrows = Descriptor.burrows.Append(burrow).ToArray();
+                if (TryGetComponent(out Scatter scatter)) scatter.ClearBurrow(burrow);
+            }
             if (water == null) return;
             var frames = new Matrix4x4[8];
             for (int i = 0; i < math.min(8, Descriptor.burrows.Length); i++)
@@ -263,6 +266,20 @@ namespace Infinigame
         // Blows a crater of this size in the ground at a point given in the body's own frame, and
         // takes whatever grew there with it.
         public bool Dig(float3 point, float size) => Remake(body => body.Dig(point, size, Time.time));
+
+        public bool DigRecoveryHole(float3 point)
+        {
+            float3 up = math.normalize(point);
+            const float size = 8;
+            if (!Descriptor.CanDig(up, size)) return false;
+            float floor = Descriptor.GroundRadius(up);
+            if (floor > Descriptor.SeaRadius + 1)
+                foreach (var mark in Descriptor.blasts)
+                    if (mark.scar == Scar.Char && mark.crater.w == size && math.distancesq(mark.crater.xyz, up) < 1e-12f) return true;
+            // Give the entire bowl a dry rim, including on a steep coast.
+            if (Descriptor.SeaRadius > 0) Tunnel(up * math.max(floor, Descriptor.SeaRadius + 6), size);
+            return Remake(body => body.Dig(up, size, Time.time, rubble: true));
+        }
 
         // Levels a pad of this radius to land on, at the height the ground has at a point given in
         // the body's own frame.

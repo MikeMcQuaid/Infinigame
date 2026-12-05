@@ -46,10 +46,10 @@ namespace Infinigame.Tests
             var control = new Controls(); wrist.Activate(0, ref control);
             var shipyard = GameObject.Find("Forearm console").transform.Find("MAP");
             Assert.IsFalse(shipyard.gameObject.activeSelf);
-            yield return Until(() => game.Frontier.BuildLabel == "Upgrade to shipyard", 5);
+            yield return null;
             wrist.Refresh();
             Assert.IsFalse(shipyard.gameObject.activeSelf);
-            Assert.AreEqual("UPGRADE TO SHIPYARD", shipyard.parent.Find("BUILD").GetComponentInChildren<UnityEngine.UI.Text>().text);
+            Assert.AreEqual("ROBODOG FACTORY BUILT", shipyard.parent.Find("BUILD").GetComponentInChildren<UnityEngine.UI.Text>().text);
             Assert.AreEqual(1, Time.timeScale);
             Object.Destroy(wrist);
         }
@@ -98,13 +98,13 @@ namespace Infinigame.Tests
             var flight = game.GetComponent<DeviceControls>().ReadControllers(new DeviceControls.Controller { axis = new Vector2(0.6f, 1) }, new DeviceControls.Controller { axis = new Vector2(-0.4f, 0) });
             Assert.AreEqual(1, flight.move.y);
             Assert.AreEqual(0, flight.lift);
-            Assert.AreEqual(-0.4f, flight.roll, 0.001f);
+            Assert.AreEqual(0.6f, flight.roll, 0.001f);
             var boost = game.GetComponent<DeviceControls>().ReadControllers(new DeviceControls.Controller { trigger = true }, default);
             Assert.IsTrue(boost.sprint);
             var cruise = game.GetComponent<DeviceControls>().ReadControllers(new DeviceControls.Controller { axis = Vector2.up, click = true, grip = true }, default);
             Assert.IsFalse(cruise.sprint);
             Assert.AreEqual(0, boost.lift);
-            Assert.Greater(flight.look.x, 0);
+            Assert.Less(flight.look.x, 0);
             game.PreviewFinale(); yield return null; yield return null;
             Assert.IsTrue(Player.Seated);
             Assert.IsTrue(Player.Cockpit.gameObject.activeInHierarchy);
@@ -146,6 +146,76 @@ namespace Infinigame.Tests
             Assert.Less(HullHeight(), -1.5f, "The replacement hull begins underneath its berth");
             Assert.Greater(math.dot((float3)Camera.main.transform.position + Solar.Anchor - at, math.normalize(at)), 0.5f);
             yield return Until(() => HullHeight() >= -0.02f);
+        }
+
+        [UnityTest] public IEnumerator LunarEscortLandsAndItsPilotBoardsTheSameShip()
+        {
+            game.Jump(Campaign.Tower);
+            var up = -Campaign.Site(Solar.Descriptor, Campaign.Tower);
+            Stand(up, World(up));
+            Player.ship.position = -Player.Position;
+            var front = game.Frontier.Local;
+            front.mindDead = true;
+            Assert.IsFalse(game.Frontier.CanCallDogs, "An Earth factory cannot send a dog to an uncolonised moon");
+            game.Frontier.BuildFactory(0);
+            var ship = GameObject.Find("Fleet escort").transform;
+            var pilot = ship.Find("Robot pilot");
+            game.Escorts.pack = true; game.Escorts.packWorld = Solar.Reference;
+            var step = (System.Action<float>)System.Delegate.CreateDelegate(typeof(System.Action<float>), game.Frontier, "DrawUnits");
+            for (int i = 0; i < 600 && pilot.parent == ship; i++) step(1f / 30);
+            Assert.AreNotEqual(ship, pilot.parent, "The pilot disembarks after touchdown");
+            Assert.AreSame(pilot, GameObject.Find("Robodog escort").transform);
+            Assert.Less(Vector3.Distance(pilot.position, ship.position), 3, "The dog steps out of the cockpit");
+            for (int i = 0; i < 150; i++) step(1f / 30);
+            HoverAt(Player.walker.position + up * 100);
+            for (int i = 0; i < 600 && pilot.parent != ship; i++) step(1f / 30);
+            Assert.AreEqual(ship, pilot.parent, "Wait for the pilot to walk back and board before launch");
+            Assert.IsTrue(pilot.GetComponent<MachineMotion>().seated);
+            var enemy = Player.Position + up * 60 + World(up) * 80;
+            game.Battle.Foes.Add(Combat.Spawn(FoeKind.Raider, enemy, -up, 1, 183));
+            var fired = new System.Collections.Generic.HashSet<int>();
+            for (int i = 0; i < 300 && fired.Count < 2; i++)
+            {
+                int previous = game.Battle.Bolts.Count;
+                step(1f / 30);
+                for (int j = previous; j < game.Battle.Bolts.Count; j++)
+                {
+                    var bolt = game.Battle.Bolts[j];
+                    if (!bolt.wingmate) continue;
+                    Vector3 muzzle = ship.InverseTransformPoint(bolt.position - Solar.Anchor);
+                    Vector3 port = Models.WingPort; port.x *= Mathf.Sign(muzzle.x);
+                    Assert.Less(Vector3.Distance(muzzle, port), 0.02f);
+                    Assert.IsTrue(bolt.robot && bolt.weapon == Gear.Ship);
+                    fired.Add(muzzle.x > 0 ? 1 : -1);
+                }
+            }
+            Assert.AreEqual(2, fired.Count, "The pilot alternates the ship's two visible pulse cannon ports");
+            yield return null;
+        }
+
+        [UnityTest] public IEnumerator LunarPilotGuardsTheOutsideOfTheShield()
+        {
+            game.Jump(Campaign.Tower);
+            var shield = game.Outpost.Shield;
+            Assert.IsTrue(shield.active);
+            var up = math.normalize(shield.centre);
+            var along = World(up);
+            Stand(math.normalize(shield.centre + along * 95), -along);
+            Player.ship.position = -Player.Position;
+            game.Frontier.Local.mindDead = true;
+            game.Frontier.BuildFactory(0);
+            game.Escorts.pack = true; game.Escorts.packWorld = Solar.Reference;
+            var step = (System.Action<float>)System.Delegate.CreateDelegate(typeof(System.Action<float>), game.Frontier, "DrawUnits");
+            for (int i = 0; i < 750 && !game.Frontier.FollowingDog.HasValue; i++) step(1f / 30);
+            Assert.IsTrue(game.Frontier.FollowingDog.HasValue);
+            Stand(up, along);
+            for (int i = 0; i < 600; i++)
+            {
+                step(1f / 30);
+                Assert.Greater(math.distance(game.Frontier.FollowingDog.Value, shield.centre), shield.radius);
+            }
+            Assert.Less(math.distance(game.Frontier.FollowingDog.Value, shield.centre), shield.radius + 12, "Stay near the pilot at the edge of the field");
+            yield return null;
         }
 
         [UnityTest] public IEnumerator ShipyardImmediatelyLaunchesOneFollowingEscort()

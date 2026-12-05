@@ -48,7 +48,7 @@ namespace Infinigame
             public Difficulty difficulty = Difficulty.Normal;
             public int fitted = -1;
             public double clock;
-            public bool gate, usedCheats;
+            public bool gate, usedCheats, shortEarthRoute, longEarthRoute;
             public string achievementOwner;
             public Achievements achievements;
             public Presence presence = new Presence();
@@ -64,6 +64,7 @@ namespace Infinigame
 
         // How many slots there are, and how many clicks it takes to dig out of the ground.
         int dugHands;
+        const int SaveVersion = 7;
         public const int Slots = 3, Digs = 2;
         const string CloudConflict = "Choose slot copy";
         CloudSaves cloud;
@@ -159,7 +160,7 @@ namespace Infinigame
         int EngineMoon => !Fall.armed && System.ReferenceBody.kind == BodyKind.Rock && System.ReferenceBody.orbit.parent > 0 ? System.Reference : Fall.moon;
         public string Objective => Stage < Campaign.Won ? $"{Mission.name.ToUpperInvariant()}  ·  {MissionAction}" : MissionAction;
         public string MissionAction => save.stage >= Campaign.Won ? Fall.active ? Frontier.Ending : Fall.armed ? $"TAKE OFF · CLEAR {System.Descriptor.bodies[Fall.moon].name.ToUpperInvariant()} BY {Frontier.LaunchAltitude:0} M"
-            : Frontier.CanBuild(2) ? DeviceControls.Key("B", "LT + D-PAD DOWN", "… / BUILD", "WRIST · BUILD") + " · BUILD MOON ENGINES HERE"
+            : Frontier.CanBuild(2) ? DeviceControls.Key("B", "LT + D-PAD DOWN", "TOOLS › BUILD", "WRIST · BUILD") + " · BUILD MOON ENGINES HERE"
             : "LAND ANYWHERE ON ANY MOON · BUILD MOON ENGINES"
             : Stage == Campaign.Recovery && Player.NearShip ? Wording("boardShip")
             : Stage == Campaign.Recovery && Player.InSpace ? Wording("holdForShip")
@@ -350,7 +351,7 @@ namespace Infinigame
             {
                 var header = new SlotHeader { depth = 1 };
                 JsonUtility.FromJsonOverwrite(text, header);
-                return !string.IsNullOrEmpty(text) && text.Contains("\"seed\"") && header.version >= 0 && header.version <= 5
+                return !string.IsNullOrEmpty(text) && text.Contains("\"seed\"") && header.version >= 0 && header.version <= SaveVersion
                     && header.stage >= 0 && header.stage <= Campaign.Won && header.depth >= 1;
             }
             catch (ArgumentException) { return false; }
@@ -379,6 +380,8 @@ namespace Infinigame
                     read.kit |= Campaign.Kit(read.stage);
                     read.wording.Clear();
                 }
+                if (read.version == 6 && !read.shortEarthRoute && read.stage >= Campaign.ThirdBurrow) read.longEarthRoute = true;
+                if (read.version < 6 && read.stage >= Campaign.ThirdBurrow) read.shortEarthRoute = true;
                 if (read.version < 3)
                 {
                     for (int region = 0; region < 3; region++)
@@ -399,7 +402,7 @@ namespace Infinigame
                 read.checkpoint.level = 1 + read.checkpoint.ranks.Sum();
             }
             collection?.Restore(read.achievementOwner, read.achievements);
-            read.version = 5;
+            read.version = SaveVersion;
             return read;
         }
 
@@ -545,10 +548,13 @@ namespace Infinigame
                 if (component != this) component.enabled = false;
             uint seed = Seed;
             int depth = Depth;
+            bool shortEarthRoute = save.shortEarthRoute, longEarthRoute = save.longEarthRoute;
             // Pure world generation and landing-site searches can run while the visor still redraws.
             var chart = Task.Run(() =>
             {
                 var system = depth == 1 ? SolarSystemDescriptor.Generate(seed) : SolarSystemDescriptor.Beyond(seed);
+                system.shortEarthRoute = shortEarthRoute;
+                system.longEarthRoute = longEarthRoute;
                 Campaign.Site(system, 0);
                 return system;
             });
@@ -588,6 +594,8 @@ namespace Infinigame
             }
             if (Stage == Campaign.Won && !Fall.armed && !Fall.active && FindMoonYard(system) is Colony yard) Fall.moon = yard.world;
             system.moonfall = save.fall;
+            system.shortEarthRoute = save.shortEarthRoute;
+            system.longEarthRoute = save.longEarthRoute;
             Campaign.Site(system, 0);
             System.RestoreClock(save.clock);
             // once the ship can leave the air a mission begins over the world it is on; the citadel's, well away from its guns
@@ -632,7 +640,8 @@ namespace Infinigame
             if (rebuildingUnderground && Outpost.World == System.Reference && Outpost.Rooms != null)
             {
                 float3 entrance = Outpost.Place(Outpost.Rooms.entrance);
-                float3 at = Outpost.Place(Outpost.Rooms.entrance - new float3(0, 0, 14));
+                // Leave room for the three neighbouring recovery holes outside the tunnel mouth.
+                float3 at = Outpost.Place(Outpost.Rooms.entrance - new float3(0, 0, 60));
                 Player.walker = Walker.Spawn(System.ReferenceBody, at, entrance - at);
             }
             if (!Dead && Stage == Campaign.Won && !Fall.active)
@@ -669,7 +678,7 @@ namespace Infinigame
             if (Buried && !guest)
             {
                 Player.Calibrate();
-                System.Bodies[System.Reference].Dig(Player.walker.position, 8f);
+                System.Bodies[System.Reference].DigRecoveryHole(Player.walker.position);
                 float3 up = math.normalize(Player.walker.position);
                 Player.walker.position = up * System.ReferenceBody.GroundRadius(up);
                 CoverHole();
@@ -891,7 +900,7 @@ namespace Infinigame
                 if (c.menu && (Confirming || Page != null)) Back();
                 // escape leaves the pause menu, but the only way off the title page is to choose
                 else if (c.menu && !Title) Resume();
-                else if (EditingPilot && Selected == 0 && (c.click && hover == 0 || c.confirm && c.replaceText == null && (DeviceControls.VR || DesktopControls.UsingPad))) OpenPilotKeyboard();
+                else if (EditingPilot && Selected == 0 && (c.click && hover == 0 || c.confirm && c.replaceText == null && !DesktopControls.ReturnPressed && (DeviceControls.VR || DesktopControls.UsingPad))) OpenPilotKeyboard();
                 else if (c.confirm || (c.click && hover >= 0)) Choose();
                 c = default;
             }
@@ -1109,9 +1118,9 @@ namespace Infinigame
             Frontier.Settle();
             Player.health = Player.MaxHealth;
             Player.hull = Player.MaxHull;
-            Notify(save.stage == Campaign.Won ? "SHIELD CORE DESTROYED  ·  LAND ANYWHERE ON ANY MOON AND BUILD ENGINES"
+            Notify(save.stage == Campaign.Won ? "CITADEL DESTROYED · LAND ON ANY MOON TO BUILD ENGINES"
                 : spoils.Length == 0 ? "DAYLIGHT  ·  A ROBOT IS CALLING NEAR BY"
-                : $"{done.name.ToUpperInvariant()}  ·  YOU HAVE {spoils}{(Hermit.Aboard && !crewed ? $"  ·  {Hermit.Name.ToUpperInvariant()} FLIES WITH YOU NOW  ·  {DeviceControls.Key("RETURN", "LT + LEFT", "ROBOT", "WRIST ROBOT")} TO TALK" : "")}");
+                : $"{done.name.ToUpperInvariant()}  ·  YOU HAVE {spoils}{(Hermit.Aboard && !crewed ? $"  ·  {Hermit.Name.ToUpperInvariant()} FLIES WITH YOU NOW  ·  {DeviceControls.Key("RETURN", "LT + LEFT", "TOOLS › ROBOT", "WRIST ROBOT")} TO TALK" : "")}");
             Sounds.Chime();
             Outpost.Settle();
             Stow();
@@ -1171,7 +1180,7 @@ namespace Infinigame
                 if (ruin.detonates <= 0) ruin.detonates = math.max(1, System.Clock);
                 front.established = true;
                 War.Build(front, false);
-                if (completed >= Campaign.ThirdBurrow || Stage == Campaign.Won) War.Build(front, true);
+                if (completed >= Campaign.Tower) War.Build(front, true);
                 if (Stage == Campaign.Won && world == SolarSystemDescriptor.Home) front.aliens = front.alienShips = 0;
                 if (Colonies.Exists(colony => colony.world == world && colony.region == region)) continue;
                 var body = system.bodies[world];
@@ -1427,7 +1436,7 @@ namespace Infinigame
                 if (pending == "delete")
                 {
                     if (cloud == null) File.Delete(SlotPath(pendingSlot)); else cloud.Delete(SlotPath(pendingSlot));
-                    if (pendingSlot == Slot) { save = new Save { version = 5, kit = Campaign.Kit(0) }; Enter(); }
+                    if (pendingSlot == Slot) { save = new Save { version = SaveVersion, kit = Campaign.Kit(0) }; Enter(); }
                     ShowTitle(); return;
                 }
                 if (pending == "new") { Page = NewDifficulty; Selected = (int)Challenge; return; }
@@ -1673,9 +1682,10 @@ namespace Infinigame
             save.missionReset = save.mends = save.refits = 0;
             save.seed = math.hash(new uint2(save.seed, (uint)++save.runs)) % 1000000u + 1u;
             save.depth = 1;
+            save.shortEarthRoute = save.longEarthRoute = false;
             save.deaths = 0; save.escorts = new EscortOrders();
             save.stage = save.kit = 0;
-            save.version = 5;
+            save.version = SaveVersion;
             save.progression = new Progression(); save.checkpoint = new Progression();
             save.journal.Clear();
             save.fitted = -1;

@@ -51,6 +51,7 @@ namespace Infinigame
                 punchDirections[i] = direction;
             }
         }
+        public Vector3 RightIndexTip => digits[1].IndexTip;
         public Pose Muzzle(Weapon weapon)
         {
             if (wristPorts.TryGetValue(weapon.needs, out var port)) return new Pose(port.position, port.rotation);
@@ -60,6 +61,23 @@ namespace Infinigame
         }
         readonly GauntletFingers[] digits = new GauntletFingers[2];
         readonly Transform[] gauntlets = new Transform[2];
+        public TrackedSuit CaptureSuit()
+        {
+            var motion = game.Player.BodyMotion;
+            if (!DeviceControls.VR || !motion.gameObject.activeInHierarchy || hands == null) return null;
+            var body = motion.transform;
+            TrackedSuit.Hand Capture(int side)
+            {
+                if (!game.Player.Hand(side == 0 ? XRNode.LeftHand : XRNode.RightHand, out var at, out var rotation)) return default;
+                var glove = game.GlovePose(side, at, rotation);
+                return new TrackedSuit.Hand { tracked = true, at = body.InverseTransformPoint(glove.position),
+                    rotation = Quaternion.Inverse(body.rotation) * glove.rotation, fingers = digits[side].PackedCurls };
+            }
+            return new TrackedSuit { tracked = true, feet = body.rotation, offset = body.position - (Vector3)(game.Player.Position - game.System.Anchor),
+                lean = motion.lean, crouch = motion.crouch, head = Quaternion.Inverse(body.rotation) * Camera.main.transform.rotation,
+                left = Capture(0), right = Capture(1) };
+        }
+
         void Start()
         {
             hands = new GameObject("Gauntlets").transform;

@@ -242,7 +242,7 @@ namespace Infinigame
             return (body.Mesh(caste + " carapace"), light.Mesh(caste + " senses"), leg.Mesh(caste + " limb"));
         }
 
-        public static (Mesh body, Mesh light) Mind()
+        public static (Mesh body, Mesh light) Mind(bool orbital = false)
         {
             MeshKit body = new MeshKit(), light = new MeshKit();
             // Corrugated neural lobes are skinned continuously, then crossed by branching folds.
@@ -257,7 +257,7 @@ namespace Infinigame
                     float wide = Mathf.Cos(latitude), ripple = 1 + 0.08f * Mathf.Sin(angle * 11 + Mathf.Sin(latitude * 7)) * wide;
                     return lobe + new Vector3(Mathf.Cos(angle) * wide * 0.92f, Mathf.Sin(latitude) * 0.69f, Mathf.Sin(angle) * wide * 0.80f) * ripple;
                 }
-                int sides = Curves * 2;
+                int sides = orbital ? 12 : Curves * 2;
                 var rings = new Vector3[sides / 2 + 1][];
                 for (int j = 0; j < rings.Length; j++)
                 {
@@ -265,27 +265,28 @@ namespace Infinigame
                     for (int k = 0; k < sides; k++) rings[j][k] = Surface(1f - k / (float)sides, j / (float)(rings.Length - 1));
                 }
                 body.Skin(rings);
-                for (int fold = 0; fold < 6; fold++)
+                for (int fold = 0; fold < (orbital ? 3 : 6); fold++)
                 {
-                    var path = new Vector3[36];
+                    var path = new Vector3[orbital ? 9 : 36];
                     for (int j = 0; j < path.Length; j++)
                     {
                         float v = 0.12f + j * 0.76f / (path.Length - 1);
-                        path[j] = Surface(fold / 6f + 0.025f * Mathf.Sin(v * 24 + i), v);
+                        path[j] = Surface(fold / (orbital ? 3f : 6f) + 0.025f * Mathf.Sin(v * 24 + i), v);
                     }
-                    body.Tube(path, 0.025f, 10, 0.012f);
-                    if (fold % 2 == 0) light.Tube(path, 0.008f, 8);
+                    if (!orbital) body.Tube(path, 0.025f, 10, 0.012f);
+                    if (orbital || fold % 2 == 0) light.Tube(path, orbital ? 0.065f : 0.008f, orbital ? 5 : 8);
                 }
                 Vector3 root = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
-                var stem = Path(32, lobe, root * 1.1f + Vector3.down * 0.35f, root * 1.8f + Vector3.down * 1.3f, root * 2.6f + Vector3.down * 1.35f);
-                body.Tube(stem, 0.36f, Curves, 0.025f);
+                var stem = Path(orbital ? 5 : 32, lobe, root * 1.1f + Vector3.down * 0.35f, root * 1.8f + Vector3.down * 1.3f, root * 2.6f + Vector3.down * 1.35f);
+                body.Tube(stem, 0.36f, orbital ? 6 : Curves, 0.025f);
+                if (orbital) continue;
                 for (int branch = 0; branch < 3; branch++)
                 {
                     Vector3 at = stem[12 + branch * 5], tangent = new Vector3(-root.z, 0, root.x) * (branch % 2 == 0 ? 1 : -1);
                     body.Tube(Path(16, at, at + tangent * 0.45f + Vector3.down * 0.2f, root * (2 + branch * 0.2f) + tangent * 0.8f + Vector3.down * 1.35f), 0.065f, 14, 0.008f);
                 }
             }
-            SensoryCrown(body, light, new Vector3(0, 0.72f, 0), 1.18f, 1.08f, 7, Mathf.Min(Curves, 24));
+            SensoryCrown(body, light, new Vector3(0, 0.72f, 0), 1.18f, 1.08f, orbital ? 5 : 7, orbital ? 8 : Mathf.Min(Curves, 24));
             return (body.Mesh("Rooted mind"), light.Mesh("Neural folds"));
         }
 

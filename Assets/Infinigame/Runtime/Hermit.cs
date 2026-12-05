@@ -192,7 +192,10 @@ namespace Infinigame
             });
         }
 
-        public string Briefing => (game.Outpost.Fallen ? game.Outpost.Errand : game.Wording(game.Stage >= Campaign.Won ? game.Fall.destroyed ? "finalFall" : "finalEngines" : game.Mission.brief))
+        public string Briefing => game.Stage == Campaign.Won
+            ? game.Wording(game.Fall.destroyed ? "finalFall" : game.Fall.active ? "ignition" : game.Fall.armed ? "enginesArmed" : "finalEngines")
+                .Replace("{world}", game.System.Descriptor.bodies[game.Fall.world].name).Replace("{moon}", game.System.Descriptor.bodies[game.Fall.moon].name)
+            : (game.Outpost.Fallen ? game.Outpost.Errand : game.Wording(game.Mission.brief))
             + (DeviceControls.VR && game.Outpost.SiteCleared && game.Outpost.RegionalFactory == null && game.FactoryUnlocked ? $" Turn your left wrist towards you. Choose Build, then {game.Frontier.BuildLabel}." : "");
 
         // Authored replies keep the early story playable without an account.

@@ -21,7 +21,7 @@
 1	repairHint	COMPANION LINK · LISTEN · OPTICS AND LEGS REPAIRING
 1	walk	WALK A FEW STEPS
 1	warning	Stop attacking friendly robots. The next attacks will trigger lethal defence.
-2	arm	The charge is behind the fallen mind. Arm it, then retrace your steps to daylight. You have 20 seconds to get clear.
+2	arm	The charge is behind the fallen mind. Arm it, then retrace your steps to daylight. You have 15 seconds to get clear.
 2	armCore	ARM THE CHARGE BEHIND THE MIND
 2	armCoreHint	ARM BURROW DEMOLITION
 2	blastRadius	DEMOLITION ARMED · LEAVE THE BURROW · GET 35 m FROM THE MIND
@@ -33,7 +33,7 @@
 2	factoryDelivery	The burrow is gone. Your equipment is ready beside this region’s factory.
 2	deliveryAfterBuild	Collect your new equipment beside the factory once it is ready.
 2	entranceHint	ENTER THE MARKED BURROW · BREAK THE ROCK PLUGS
-2	escape	Demolition armed. Twenty seconds. Get clear of the burrow!
+2	escape	Demolition armed. Fifteen seconds. Get clear of the burrow!
 2	exit	ESCAPE THE BURROW
 2	factoryCleared	Factory online. The mind is silent and the pack is hunting the surviving aliens.
 2	factory	Factory online. Robodogs control the alien population in this region. Kill its mind so our machines can replace their losses and win. Each Earth region needs its own factory.
@@ -47,7 +47,7 @@
 2	punchMind	PUNCH THE VIOLET MIND
 2	shipyard	Shipyard online. Your first escort is launching now and will follow you, including on autopilot. Use Fleet orders in the expedition summary to command your escort. The rest defend this planet and its neighbours.
 3	branchHint	BEAM CUTS TERRAIN · DIG A FLANKING ROUTE · RECOVER SURFACE THRUSTERS
-3	buildLast	Build a shipyard here to assemble escort ships and robodogs
+3	buildLast	Build the third robodog factory here to receive the orbital booster
 4	factoryShips	Your robots assemble ships to defend this planet and its immediate neighbours.
 4	orbitHint	SURFACE FLIGHT LIMIT 65 m · RECOVER THE ORBITAL BOOSTER
 5	arrival	Arrival confirmed at {world}. I am watching the approaches.
@@ -65,15 +65,15 @@
 8	cloakActive	CLOAK ACTIVE · FIRING REVEALS YOU
 8	cloakHint	CLOAK TO BREAK CONTACT AND REPOSITION
 8	maker	I recognise the work beneath that armour. I helped make it, and you. I am still afraid of what that means.
-9	citadelEscape	The last mind is dead. The scar behind it has softened. Shoot it open and fly straight out. Twenty-five seconds.
+9	citadelEscape	The citadel’s shield mind is dead. See the scar behind it? Shoot through there and fly straight out. Twenty-five seconds.
 9	citadelExit	SHOOT THE SCAR BEHIND THE MIND AND FLY OUT
-9	collapse	The mind is collapsing. Everything is falling towards it. You are not dead. Stay with me.
-9	creator	I helped create you to silence the presence. The last mind lies beneath the crust. A moon impact will collapse it, and the system with it.
+9	collapse	The shield broke. The buried mind is folding in on itself. Everything we built is falling towards it. Stay with me.
+9	creator	I helped make you to break the Presence. Its oldest mind grew under a planet. The citadel was how it spoke to the others.
 9	factoryMoon	The impact collapses the buried mind into a black hole that consumes this system.
-9	finalEngines	The citadel is gone, but the final mind is buried too deep for torpedoes. Choose any moon. Land anywhere on its surface and use Build to install the engines. Take off and climb to the marked safe distance before ignition.
+9	finalEngines	Look at {world}. Those are minds across its surface. Together they shield one buried too deep for our guns. Land anywhere on any moon and build engines. A moon can break through. When that buried mind collapses, it will take this system with it.
 9	finalFall	The mind has collapsed. Stay with me while the system falls into it.
-9	ignition	The moon engines are built. Our ship is linked to follow from a safe distance. Watch the ignition. Then we strike the buried mind.
-4	upgradeForDelivery	Open Build at an Earth factory to add a shipyard and release your equipment. Later worlds build both together.
+9	ignition	Watch the engines on {moon}. Our ship will follow. See the violet shell ahead? That is the shield around {world}.
+4	upgradeForDelivery	Open Build at this off-world factory to add a shipyard and release your equipment.
 2	poweredPunch	Your fists are powered now. Land a punch on a hostile and the suit converts the impact into health and energy.
 0	escortLocked	The first two burrows are yours to clear. By the third, a factory can send you a ground escort.
 4	escortCall	One jetpack dog joins you on foot and guards the entrance while you are underground. Dismiss it or call it back from the expedition summary or your wrist display.
@@ -84,4 +84,5 @@
 9	flyBreach	FLY THROUGH THE OPEN SCAR
 9	citadelTurret	DESTROY THE SPINE TURRET HOLDING THE NEXT SHIELD
 9	citadelRelay	DESTROY THE RELAY MIND HOLDING THE NEXT SHIELD
-9	citadelMind	DESTROY THE FINAL MIND
+9	citadelMind	DESTROY THE CITADEL SHIELD MIND
+9	enginesArmed	The engines are anchored to {moon}. Get aboard and climb clear. Once we are safe, this moon will break the shield around {world}.

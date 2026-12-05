@@ -238,6 +238,57 @@ namespace Infinigame.Tests
         }
 
         [UnityTest]
+        public IEnumerator SuitUsesShipLandingPromptAboveLuna()
+        {
+            yield return HoverOver(Moon, 140);
+            string land = Player.Prompt;
+            Assert.AreEqual("Land", land);
+            float3 up = Body.FindLanding(17);
+            Stand(up, World(up));
+            Assert.IsNull(Player.Prompt);
+            Player.walker.position += up * 180;
+            Player.walker.height = 180;
+            Player.walker.grounded = false;
+            Player.ship.position = -Player.Position;
+            Assert.AreEqual(land, game.Prompt);
+            yield return Press(new Controls { interact = true });
+            Assert.AreEqual("Cancel landing", game.Prompt);
+            yield return Press(new Controls { interact = true });
+            Assert.AreEqual(land, game.Prompt);
+            float charge = Player.energy;
+            yield return Press(new Controls { interact = true });
+            yield return Until(() => Player.walker.grounded, 16);
+            Assert.IsTrue(Player.walker.grounded);
+            Assert.IsFalse(Player.flying);
+            Assert.Less(Player.energy, charge);
+            Assert.IsNull(Player.Prompt);
+        }
+
+        [UnityTest]
+        public IEnumerator CancellingSuitLandingBrakesInTheAtmosphere()
+        {
+            float3 up = Body.FindLanding(23);
+            Stand(up, World(up));
+            Player.walker.position += up * 50;
+            Player.walker.height = 50;
+            Player.walker.grounded = false;
+            Assert.IsFalse(Player.InSpace);
+            yield return Press(new Controls { interact = true });
+            Assert.AreEqual("Cancel landing", Player.Prompt);
+            Player.walker.velocity = -up * 22;
+            yield return Press(new Controls { interact = true });
+            Assert.AreEqual("Land", Player.Prompt);
+            Assert.Less(math.dot(Player.Velocity, up), -4, "The suit brakes progressively");
+            yield return Until(() => math.dot(Player.Velocity, up) > -3, 1.1f);
+            Assert.Greater(math.dot(Player.Velocity, up), -3, "Cancelling arrests the drop even in atmosphere");
+            Assert.IsFalse(Player.walker.grounded);
+            Player.energy = 0;
+            yield return Press(new Controls { interact = true });
+            yield return Until(() => Player.walker.grounded, 8);
+            Assert.IsTrue(Player.walker.grounded, "The landing assist can use the recharging capacitor");
+        }
+
+        [UnityTest]
         public IEnumerator BoardsFliesLandsAndLeaves()
         {
             Player.walker = Walker.Spawn(Body, Player.ship.position + math.rotate(Player.ship.rotation, new float3(3f, 0, 0)), Player.walker.forward);

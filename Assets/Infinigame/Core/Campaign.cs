@@ -108,21 +108,35 @@ namespace Infinigame.Core
             if (stage < Tower)
             {
                 float3 previous = system.missionSites[stage - 1], origin = previous * body.GroundRadius(previous);
-                float budget = stage <= SecondBurrow ? 300 : 800;
+                bool crossCountry = stage == ThirdBurrow && !system.generated && !system.shortEarthRoute;
+                float budget = crossCountry ? (system.longEarthRoute ? 1800 : 960) : stage <= SecondBurrow ? 300 : 800;
                 float3 onward = math.normalizesafe(Walker.Project(previous - landing, previous), math.normalizesafe(math.cross(previous, new float3(0.2f, 0.9f, 0.4f))));
                 float before = math.distance(previous, landing) * body.radius;
+                // Allow for the longest chamber, the three guest craters and their rims.
+                const float spawnClearance = 88;
+                float3 Destination(float3 heading, float metres)
+                {
+                    float angle = metres / body.radius;
+                    return crossCountry ? previous * math.cos(angle) + heading * math.sin(angle) : math.normalize(previous + heading * angle);
+                }
+                float3 fallback = Destination(onward, 0.8f * budget);
+                float best = float.NegativeInfinity;
                 for (int i = 0; i < 1800; i++)
                 {
                     float bearing = i == 0 ? 0 : i < 600 ? math.sin(i * 2.399963f) * 1.3f : i * 2.399963f;
-                    float distance = budget * (i == 0 ? 0.8f : 0.35f + 0.6f * ((i * 0.618034f) % 1));
-                    float3 at = math.normalize(previous + math.rotate(quaternion.AxisAngle(previous, bearing), onward) * (distance / body.radius));
+                    float distance = budget * (i == 0 ? 0.8f : (crossCountry ? 0.75f : 0.35f) + (crossCountry ? 0.2f : 0.6f) * ((i * 0.618034f) % 1));
+                    float3 at = Destination(math.rotate(quaternion.AxisAngle(previous, bearing), onward), distance);
                     float height = body.GroundRadius(at);
+                    float fromSpawn = math.distance(at, landing) * body.radius;
+                    float leg = math.distance(at * height, origin);
+                    if (fromSpawn < spawnClearance || leg > budget - 50 || crossCountry && leg < (system.longEarthRoute ? 1200 : 710)) continue;
+                    if (height > best) { best = height; fallback = at; }
                     if (height <= body.SeaRadius + 3 || math.dot(body.GroundNormal(at), at) < 0.95f
-                        || math.distance(at * height, origin) > budget - 50 || i < 600 && math.distance(at, landing) * body.radius < before + 30) continue;
+                        || i < 600 && fromSpawn < before + 30) continue;
                     return at;
                 }
-                // A valid dry fallback stays within the travel budget even on an unusually steep coast.
-                return previous;
+                // On a steep coast prefer the highest candidate clear of the recovery site.
+                return fallback;
             }
             float metres = 0.85f * math.PI * body.radius;
             float3 heading = math.rotate(quaternion.AxisAngle(landing, 2.1f * stage), math.normalize(math.cross(landing, new float3(0.2f, 0.9f, 0.4f))));

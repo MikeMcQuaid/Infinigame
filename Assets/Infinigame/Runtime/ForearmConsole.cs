@@ -93,7 +93,7 @@ namespace Infinigame
         }
         public int At(Vector3 world)
         {
-            if (canvas == null || !canvas.enabled) return -1;
+            if (canvas == null || !canvas.isActiveAndEnabled) return -1;
             Vector3 local = canvas.transform.InverseTransformPoint(world);
             if (Mathf.Abs(local.z) > 60) return -1;
             for (int i = 0; i < plates.Length; i++)
@@ -110,10 +110,10 @@ namespace Infinigame
         {
             pointed = -1;
             end = ray.GetPoint(2);
-            if (canvas == null || !canvas.enabled || !new Plane(canvas.transform.forward, canvas.transform.position).Raycast(ray, out float distance) || distance > 2) return false;
+            if (canvas == null || !canvas.isActiveAndEnabled || !new Plane(canvas.transform.forward, canvas.transform.position).Raycast(ray, out float distance) || distance > 2) return false;
             end = ray.GetPoint(distance);
             pointed = At(end);
-            return pointed >= 0;
+            return ((RectTransform)canvas.transform).rect.Contains(canvas.transform.InverseTransformPoint(end));
         }
         public void Activate(int item, ref Controls c)
         {
@@ -145,7 +145,7 @@ namespace Infinigame
         public bool Touch(Vector3 finger, ref Controls c)
         {
             int item = At(finger);
-            if (item >= 0 && (item != touching || !building && (item == 8 || item == 9 || item == 10))) Activate(item, ref c);
+            if (item >= 0 && (touching < 0 || !building && (item == 8 || item == 9 || item == 10))) Activate(item, ref c);
             touching = item;
             return item >= 0;
         }
@@ -158,7 +158,7 @@ namespace Infinigame
             if (tracked) Place(hand, rotation);
             bool worn = tracked && !game.Player.flying && !game.Title && !game.Dead && !game.Buried && !game.Paused && !game.Hermit.Talking && !game.Player.SystemView;
             bool fitting = tracked && game.Page == Game.WristAlignment;
-            canvas.enabled = fitting || worn && Vector3.Dot(-canvas.transform.forward, (Camera.main.transform.position - canvas.transform.position).normalized) > 0.55f;
+            canvas.enabled = fitting || worn && Vector3.Dot(-canvas.transform.forward, (Camera.main.transform.position - canvas.transform.position).normalized) > 0.24f;
             canvas.gameObject.SetActive(worn || fitting);
             if (!canvas.enabled) { ClearContact(); return; }
             Refresh();

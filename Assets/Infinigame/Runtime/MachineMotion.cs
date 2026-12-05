@@ -12,6 +12,11 @@ namespace Infinigame
         public int strikingHand = 1;
         public float speed, strike, recoil, aimPitch, turn, waistYaw, crouch;
         public Transform[] trackedGloves;
+        [System.NonSerialized] public TrackedSuit crewPose;
+        readonly GauntletFingers[] crewGloves = new GauntletFingers[2];
+        readonly Pose[] rest = new Pose[2], grip = new Pose[2];
+        readonly bool[] trackedLastFrame = new bool[2];
+        bool headTracked;
         public int weapon;
         public Transform look, planet;
         public bool LandedFoot { get; private set; }
@@ -127,21 +132,62 @@ namespace Infinigame
                     elbows[i].localRotation = Quaternion.Slerp(elbows[i].localRotation, elbow, blend);
                 }
                 torso.localRotation = Quaternion.AngleAxis(waistYaw, Vector3.up) * Quaternion.Euler(recoil * 16 + crouch * 22, (strikingHand == 0 ? -18 : 18) * strike, recoil * 9);
-                if (trackedGloves != null && DeviceControls.VR)
-                    for (int i = 0; i < arms.Length; i++)
+                if (crewPose != null)
+                {
+                    head.rotation = Quaternion.Slerp(head.rotation, transform.rotation * (Quaternion)crewPose.head,
+                        headTracked ? 1 - Mathf.Exp(-24 * Time.unscaledDeltaTime) : 1);
+                    headTracked = true;
+                }
+                else if (headTracked) { head.localRotation = Quaternion.identity; headTracked = false; }
+
+                for (int i = 0; i < arms.Length; i++)
+                {
+                    var hand = i == 0 ? crewPose?.left : crewPose?.right;
+                    bool remote = hand?.tracked == true;
+                    Pose target;
+                    if (remote)
                     {
-                        var glove = trackedGloves[i];
-                        if (glove == null || !glove.gameObject.activeInHierarchy) continue;
-                        Vector3 wrist = glove.TransformPoint(0, 0, -0.12f);
-                        Vector3 reach = wrist - arms[i].position;
-                        if (reach.sqrMagnitude < 0.001f) continue;
-                        Vector3 bend = Vector3.ProjectOnPlane(transform.right * (i == 0 ? -1 : 1) - transform.forward * 0.75f - transform.up * 0.85f, reach).normalized;
-                        float half = Mathf.Min(0.335f, reach.magnitude * 0.5f);
-                        Vector3 joint = arms[i].position + reach.normalized * half + bend * Mathf.Sqrt(0.335f * 0.335f - half * half);
-                        arms[i].rotation = Quaternion.FromToRotation(-arms[i].up, joint - arms[i].position) * arms[i].rotation;
-                        elbows[i].rotation = Quaternion.FromToRotation(-elbows[i].up, wrist - elbows[i].position) * elbows[i].rotation;
-                        elbows[i].localScale = new Vector3(1, Mathf.Clamp(Vector3.Distance(elbows[i].position, wrist) / 0.33f, 0.8f, 1.18f), 1);
+                        if (crewGloves[i] == null)
+                        {
+                            var worn = elbows[i].Find("Gauntlet");
+                            crewGloves[i] = worn.gameObject.AddComponent<GauntletFingers>();
+                            rest[i] = new Pose(worn.localPosition, worn.localRotation);
+                        }
+                        float t = trackedLastFrame[i] ? 1 - Mathf.Exp(-24 * Time.unscaledDeltaTime) : 1;
+                        grip[i] = new Pose(Vector3.Lerp(grip[i].position, hand.Value.at, t),
+                            trackedLastFrame[i] ? Quaternion.Slerp(grip[i].rotation, hand.Value.rotation, t) : (Quaternion)hand.Value.rotation);
+                        target = new Pose(transform.TransformPoint(grip[i].position), transform.rotation * grip[i].rotation);
                     }
+                    else
+                    {
+                        if (trackedLastFrame[i])
+                        {
+                            crewGloves[i].transform.SetLocalPositionAndRotation(rest[i].position, rest[i].rotation);
+                            elbows[i].localScale = Vector3.one;
+                            for (int digit = 0; digit < 5; digit++) crewGloves[i].SetCurl(digit, 0.78f);
+                            trackedLastFrame[i] = false;
+                        }
+                        var glove = trackedGloves?[i];
+                        if (!DeviceControls.VR || glove == null || !glove.gameObject.activeInHierarchy) continue;
+                        target = new Pose(glove.position, glove.rotation);
+                    }
+                    Vector3 wrist = target.position + target.rotation * new Vector3(0, 0, -0.12f);
+                    Vector3 reach = wrist - arms[i].position;
+                    if (reach.sqrMagnitude < 0.001f) continue;
+                    Vector3 bend = Vector3.ProjectOnPlane(transform.right * (i == 0 ? -1 : 1) - transform.forward * 0.75f - transform.up * 0.85f, reach).normalized;
+                    float half = Mathf.Min(0.335f, reach.magnitude * 0.5f);
+                    Vector3 joint = arms[i].position + reach.normalized * half + bend * Mathf.Sqrt(0.335f * 0.335f - half * half);
+                    arms[i].rotation = Quaternion.FromToRotation(-arms[i].up, joint - arms[i].position) * arms[i].rotation;
+                    elbows[i].rotation = Quaternion.FromToRotation(-elbows[i].up, wrist - elbows[i].position) * elbows[i].rotation;
+                    elbows[i].localScale = new Vector3(1, Mathf.Clamp(Vector3.Distance(elbows[i].position, wrist) / 0.33f, 0.8f, 1.18f), 1);
+                    if (remote)
+                    {
+                        trackedLastFrame[i] = true;
+                        crewGloves[i].transform.SetPositionAndRotation(target.position, target.rotation);
+                        for (int digit = 0; digit < 5; digit++)
+                            crewGloves[i].SetCurl(digit, ((hand.Value.fingers >> (4 * digit)) & 15) / 15f);
+                    }
+                }
             }
             if (look != null)
             {

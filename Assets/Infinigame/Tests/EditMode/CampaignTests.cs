@@ -68,6 +68,7 @@ namespace Infinigame.Tests
                 {
                     Assert.AreEqual(SolarSystemDescriptor.Home, Campaign.World(system, stage));
                     float3 site = Campaign.Site(system, stage);
+                    if (stage >= Campaign.FirstBurrow) Assert.GreaterOrEqual(math.distance(site, woke) * home.radius, 88, $"seed {seed} stage {stage}: leave room for all four spawn craters and the entire tunnel");
                     float walk = math.acos(math.clamp(math.dot(site, woke), -1f, 1f)) * home.radius;
                     Assert.Greater(math.distance(site, Campaign.Site(system, stage - 1)) * home.radius, stage == 1 ? 5 : 15, $"seed {seed} stage {stage}: a distinct site");
                     Assert.Greater(home.GroundRadius(site) - home.radius, stage == 1 ? 1f : 2.5f, "on dry land");

@@ -129,6 +129,40 @@ namespace Infinigame.Tests
         }
 
 #if UNITY_EDITOR
+        [UnityTest] public IEnumerator IndexJetpackKeepsLiftAndLevelSteeringAcrossTheAtmosphereEdge()
+        {
+            game.Jump(Campaign.Recovery);
+            var up = math.normalize(Player.Position);
+            Stand(up, World(up));
+            var right = math.cross(up, Player.walker.forward);
+            var devices = game.GetComponent<DeviceControls>();
+            DeviceControls.SimulateHeadset = true;
+            try
+            {
+                Camera.main.transform.rotation = Quaternion.LookRotation(up, -right);
+                var stick = devices.ReadControllers(new DeviceControls.Controller { axis = Vector2.up }, default);
+                Assert.That(stick.move.x, Is.EqualTo(1).Within(0.001f), "Looking straight up retains the stick's horizontal heading");
+                foreach (bool space in new[] { false, true })
+                foreach (int forward in new[] { 0, 1, -1 })
+                {
+                    Player.walker.position = up * (Body.radius * Shapes.AirTop(Body) + (space ? 2 : -2));
+                    Player.walker.height = Player.Altitude;
+                    Player.walker.grounded = false;
+                    Player.walker.velocity = float3.zero;
+                    Assert.AreEqual(space, Player.InSpace);
+                    Camera.main.transform.rotation = Quaternion.LookRotation(math.normalize(right - up), up);
+                    float energy = Player.energy;
+                    Player.Tick(devices.ReadControllers(new DeviceControls.Controller { trigger = true, axis = new Vector2(0, forward) }, default));
+                    Assert.Greater(math.dot(Player.Velocity, up), 0, "Looking down still allows the trigger to lift");
+                    if (forward == 0) Assert.Less(math.length(Walker.Project(Player.Velocity, up)), 0.001f);
+                    else Assert.Greater(forward * math.dot(Player.Velocity, right), 0, "Stick thrust follows horizontal headset heading");
+                    Assert.Less(Player.energy, energy);
+                }
+            }
+            finally { DeviceControls.SimulateHeadset = false; }
+            yield return null;
+        }
+
         [UnityTest] public IEnumerator IndexStrokesBreakTheFirstBurrowPlugAtItsVisibleSurface()
         {
             DeviceControls.SimulateHeadset = true;
@@ -316,6 +350,21 @@ namespace Infinigame.Tests
             Assert.AreEqual(1, game.Dug, "The first frame of play accepts a punch");
         }
 
+        [UnityTest] public IEnumerator RecoveryHoleStaysDryOnACoast()
+        {
+            var terrain = game.System.Bodies[SolarSystemDescriptor.Home];
+            var body = terrain.Descriptor;
+            float3 direction = math.up();
+            terrain.Tunnel(direction * (body.SeaRadius + 1), 14);
+            Assert.IsTrue(terrain.DigRecoveryHole(direction));
+            Assert.Greater(body.GroundRadius(direction), body.SeaRadius + 1);
+            Assert.AreEqual(Scar.Char, body.blasts[^1].scar);
+            float depth = body.GroundRadius(direction);
+            Assert.IsTrue(terrain.DigRecoveryHole(direction));
+            Assert.AreEqual(depth, body.GroundRadius(direction), 0.01f);
+            yield return null;
+        }
+
         [UnityTest] public IEnumerator RecoveringSuitReportsProgressAndSheltersFromRain()
         {
             game.Jump(Campaign.Buried);
@@ -382,7 +431,7 @@ namespace Infinigame.Tests
             first.ore = 37;
             game.Jump(Campaign.Tower);
             Assert.AreEqual(3, game.Colonies.Count);
-            Assert.IsTrue(game.Frontier.State(Home, 2).shipyard);
+            Assert.IsFalse(game.Frontier.State(Home, 2).shipyard, "The orbital booster comes from a factory before the first shipyard on Luna");
             Assert.IsFalse(game.Frontier.State(Campaign.World(Solar.Descriptor, Campaign.Tower), 0).factory);
             game.Jump(Campaign.Citadel);
             game.Jump(Campaign.Citadel);
@@ -395,7 +444,7 @@ namespace Infinigame.Tests
                 var front = game.Frontier.State(world, region);
                 Assert.IsTrue(front.factory && front.mindDead && front.established);
                 Assert.GreaterOrEqual(front.dogs, 1);
-                Assert.AreEqual(stage >= Campaign.ThirdBurrow, front.shipyard);
+                Assert.AreEqual(stage >= Campaign.Tower, front.shipyard);
                 Assert.IsTrue(game.Ruins.Single(ruin => ruin.stage == stage).destroyed);
                 Assert.IsNotNull(game.Colonies.Single(colony => colony.world == world && colony.region == region));
             }
@@ -404,7 +453,7 @@ namespace Infinigame.Tests
             while (!game.Ready) yield return null;
             Assert.AreEqual(Campaign.Citadel, game.Stage);
             Assert.AreEqual(6, game.Colonies.Count);
-            Assert.AreEqual(4, game.Presence.fronts.Count(front => front.shipyard));
+            Assert.AreEqual(3, game.Presence.fronts.Count(front => front.shipyard));
             Assert.That(game.Colonies.Single(colony => colony.world == Home && colony.region == 0).ore, Is.GreaterThanOrEqualTo(37));
             game.Jump(Campaign.SecondBurrow);
             Assert.IsFalse(game.Frontier.State(Home, 1).mindDead);
@@ -490,6 +539,15 @@ namespace Infinigame.Tests
                 Assert.Greater(drag.look.x, 3, "A swipe on open glass turns the camera in the same frame");
                 InputSystem.Update();
                 Assert.AreEqual(Vector2.zero, control.Poll().look, "Holding the aim thumb still stops turning");
+                Player.flying = true;
+                left.x += 0.18f * safe.height;
+                Finger(1, left, UnityEngine.InputSystem.TouchPhase.Moved);
+                InputSystem.Update();
+                var flight = control.Poll();
+                Assert.Greater(flight.roll, 0.5f);
+                Assert.AreEqual(0, flight.move.x);
+                Assert.Greater(flight.move.y, 0.5f);
+                Player.flying = false;
                 Finger(1, left, UnityEngine.InputSystem.TouchPhase.Ended);
                 Finger(2, right, UnityEngine.InputSystem.TouchPhase.Ended);
                 InputSystem.Update();
@@ -585,6 +643,15 @@ namespace Infinigame.Tests
             Assert.AreNotEqual(idle, mapPlate.color, "Pointing should highlight the button before pressing the trigger");
             Assert.AreEqual(1, panel.At(hit));
             Assert.AreEqual(-1, panel.At(map + canvas.forward * 0.1f));
+            var fingers = Camera.main.transform.Find("Gauntlets/Right gauntlet").GetComponent<GauntletFingers>();
+            fingers.SetCurl(1, 0);
+            canvas.position += fingers.IndexTip - map;
+            action = default;
+            Assert.IsTrue(panel.Touch(game.GetComponent<Arms>().RightIndexTip, ref action));
+            Assert.IsTrue(action.systemView, "The visible index finger can tap Map without a trigger press");
+            action = default;
+            panel.Touch(fingers.IndexTip, ref action);
+            Assert.IsFalse(action.systemView, "A resting finger must not press twice");
             Object.Destroy(panel);
         }
         [UnityTest] public IEnumerator DeviceRevisionFactorySweepAndTutorialRespectLocks()
@@ -668,7 +735,7 @@ namespace Infinigame.Tests
             foreach (var foe in game.Battle.Foes) if (foe.stationary) Assert.AreEqual(Infinigame.Core.FoeKind.Sentry, foe.kind);
             game.Outpost.Killed(Infinigame.Core.FoeKind.Mind);
             game.Outpost.ArmDemolition();
-            Assert.That(game.Outpost.Demolition, Is.InRange(19, 20));
+            Assert.That(game.Outpost.Demolition, Is.InRange(14, 15));
             game.Advance();
             var front = game.Frontier.Local;
             front.kills = Infinigame.Core.War.RequiredKills(front);

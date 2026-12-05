@@ -357,6 +357,19 @@ namespace Infinigame
             return true;
         }
 
+        public void ClearBurrow(Burrow cave)
+        {
+            if (layers == null) return;
+            foreach (var layer in layers)
+            foreach (var cell in layer.cells.Values)
+            {
+                if (math.distance(math.normalizesafe((float3)cell.centre), math.normalizesafe(cave.origin)) * body.radius > QuadtreeLod.NodeSize(body.radius, layer.depth) + 70) continue;
+                if (cell.growing != null) { cell.growing = null; growing--; }
+                if (cell.things != null) cell.things = Array.FindAll(cell.things, plant => !cave.ClearsVegetation((Vector3)plant.GetColumn(3)));
+            }
+            debris.RemoveAll(piece => cave.ClearsVegetation((Vector3)piece.matrix.GetColumn(3)));
+        }
+
         public void Clear(Blast blast, bool damage)
         {
             float reach = TerrainNoise.Reach(blast);
@@ -434,7 +447,9 @@ namespace Infinigame
                 // nothing is left standing in a crater
                 bool blasted = false;
                 foreach (float4 crater in craters) blasted |= (layer.name != "conifer tree" || crater.w >= 4) && math.distance(direction, crater.xyz) * body.radius < 1.1f * crater.w;
-                if (blasted || body.Dry(direction * (body.radius + height))) continue;
+                foreach (var cave in body.burrows)
+                    if (cave.ClearsVegetation(direction * (body.radius + height))) { blasted = true; break; }
+                if (blasted) continue;
                 float3 along = math.normalize(math.cross(direction, math.abs(direction.y) < 0.9f ? new float3(0, 1, 0) : new float3(1, 0, 0)));
                 grown.Add(float4x4.TRS(direction * (body.radius + height - 0.1f), quaternion.LookRotation(math.rotate(quaternion.AxisAngle(direction, turn), along), direction), size));
             }

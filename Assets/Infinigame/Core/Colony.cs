@@ -73,16 +73,18 @@ namespace Infinigame.Core
     [Serializable]
     public class Moonfall
     {
+        public static float ShieldRadius(BodyDescriptor planet) => planet.radius * 1.16f + planet.terrain.MaxHeight;
+
         public const float Assembly = 1, Ignition = 1, Transit = 10, Consumption = 10, Infall = 3, WhiteHole = 4;
         public int moon = -1, world = -1;
         public float3 site;
         public double began, duration = Assembly + Ignition + Transit;
         public bool armed, active, destroyed;
-        public double TravelFraction(double time)
+        public double BurnFraction(double time)
         {
             double transit = math.max(1, duration - Assembly - Ignition);
             double seconds = math.clamp(time - began - Assembly - Ignition, 0, transit);
-            // Accelerate from rest for one second, then hold that speed until contact.
+            // Ease into the burn so the engines ignite before the moon starts to travel.
             return (seconds < 1 ? 0.5 * seconds * seconds : seconds - 0.5) / (transit - 0.5);
         }
         public double3 Position(SolarSystemDescriptor system, double time)
@@ -91,7 +93,11 @@ namespace Infinigame.Core
             double3 outward = system.OrbitalPosition(moon, began) - system.OrbitalPosition(world, began);
             double contact = system.bodies[world].radius + system.bodies[moon].radius;
             double clearance = math.max(0, math.length(outward) - contact);
-            return system.OrbitalPosition(world, time) + math.normalize(outward) * (contact + clearance * (1 - TravelFraction(time)));
+            // Cross interplanetary distances early. Reserve the final approach for seeing the shield break.
+            double remaining = 1 - BurnFraction(time);
+            double approach = math.min(clearance, 2 * system.bodies[world].radius);
+            double gap = approach * remaining + (clearance - approach) * math.pow(remaining, 8);
+            return system.OrbitalPosition(world, time) + math.normalize(outward) * (contact + gap);
         }
         public bool Finished(double time) => active && time >= began + duration;
     }

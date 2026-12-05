@@ -37,42 +37,10 @@ namespace Infinigame
         readonly Dictionary<int, (Vector2 at, float time)> taps = new Dictionary<int, (Vector2, float)>();
         bool trigger, leftTrigger, grip, menuHeld, primary, secondary, turning, cycling, leftPrimary, leftSecondary, stick;
         StickNavigation navigation, horizontalNavigation;
-        TouchScreenKeyboard keyboard, menuKeyboard;
-#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
-        bool headsetKeyboard;
-        readonly byte[] headsetText = new byte[128];
-        [System.Runtime.InteropServices.DllImport("InfinigameKeyboard")]
-        static extern int OpenKeyboard([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPUTF8Str)] string title,
-            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPUTF8Str)] string initial, int limit);
-        [System.Runtime.InteropServices.DllImport("InfinigameKeyboard")]
-        static extern int PollKeyboard([System.Runtime.InteropServices.Out] byte[] text, uint length);
-        [System.Runtime.InteropServices.DllImport("InfinigameKeyboard")]
-        static extern void CloseKeyboard();
-#endif
-        public void OpenText(string title, string initial, bool address)
-        {
-            if (Application.isBatchMode) return;
-            int limit = address ? 15 : 24;
-#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
-            if (VR)
-            {
-                try { headsetKeyboard = OpenKeyboard(title, initial, limit) != 0; }
-                catch (System.DllNotFoundException) { headsetKeyboard = false; }
-                if (headsetKeyboard) return;
-            }
-#endif
-            if (TouchScreenKeyboard.isSupported)
-                menuKeyboard = TouchScreenKeyboard.Open(initial, address ? TouchScreenKeyboardType.NumbersAndPunctuation : TouchScreenKeyboardType.Default,
-                    false, false, false, false, title, limit);
-            else if (Deck) Application.OpenURL("steam://open/keyboard");
-        }
-        void OnDisable()
-        {
-            if (menuKeyboard != null) { menuKeyboard.active = false; menuKeyboard = null; }
-#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
-            if (headsetKeyboard) { CloseKeyboard(); headsetKeyboard = false; }
-#endif
-        }
+        TouchScreenKeyboard keyboard;
+        readonly PilotKeyboard pilotKeyboard = new PilotKeyboard();
+        public void OpenText(string title, string initial, bool address) => pilotKeyboard.Open(title, initial, address);
+        void OnDisable() => pilotKeyboard.Close();
         readonly List<XRInputSubsystem> inputs = new List<XRInputSubsystem>();
 #if UNITY_EDITOR
         public static bool SimulateHeadset;
@@ -147,24 +115,8 @@ namespace Infinigame
         public Controls Poll()
         {
             var c = Read();
-            if (!game.EditingPilot) return c;
-#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
-            if (headsetKeyboard)
-            {
-                int result = PollKeyboard(headsetText, (uint)headsetText.Length);
-                if (result == 0) return default;
-                CloseKeyboard(); headsetKeyboard = false;
-                return result < 0 ? new Controls { menu = true } : new Controls { confirm = true,
-                    replaceText = System.Text.Encoding.UTF8.GetString(headsetText, 0, System.Array.IndexOf(headsetText, (byte)0)) };
-            }
-#endif
-            if (menuKeyboard != null)
-            {
-                var state = menuKeyboard.status;
-                if (state == TouchScreenKeyboard.Status.Visible) return default;
-                string text = menuKeyboard.text; menuKeyboard = null;
-                return state == TouchScreenKeyboard.Status.Done ? new Controls { replaceText = text, confirm = true } : new Controls { menu = true };
-            }
+            if (!game.EditingPilot) { pilotKeyboard.Close(); return c; }
+            if (pilotKeyboard.Read(out var edit)) return edit;
             if (VR)
             {
                 var hardware = DesktopControls.Read();
@@ -261,7 +213,8 @@ namespace Infinigame
                 if (side == 0)
                 {
                     moveThumb = Vector2.ClampMagnitude((at - moveOrigin) / (60 * Unit), 1);
-                    c.move += moveThumb;
+                    if (game.Player.flying) { c.roll += moveThumb.x; c.move.y += moveThumb.y; }
+                    else c.move += moveThumb;
                     c.sprint |= !game.Player.flying && moveThumb.y >= 0.9f;
                 }
                 else c.look += touch.delta.ReadValue() * (150f / Mathf.Max(1, Screen.safeArea.height));
@@ -300,16 +253,19 @@ namespace Infinigame
             if (!game.Player.flying)
             {
                 Vector3 up = Unity.Mathematics.math.normalizesafe(game.Player.Position);
-                Vector3 facing = Vector3.ProjectOnPlane(Camera.main.transform.forward, up).normalized;
+                var head = Camera.main.transform;
+                Vector3 facing = Vector3.ProjectOnPlane(head.forward, up);
+                if (facing.sqrMagnitude < 0.0001f) facing = Vector3.Cross(head.right, up);
+                facing.Normalize();
                 Vector3 desired = facing * c.move.y + Vector3.Cross(up, facing) * c.move.x;
                 Vector3 bodyForward = game.Player.walker.forward;
                 c.move = new Vector2(Vector3.Dot(desired, Vector3.Cross(up, bodyForward)), Vector3.Dot(desired, bodyForward));
             }
             if (game.Player.flying)
             {
-                c.look = new Vector2(left.axis.x, game.InvertShipPitch ? -right.axis.y : right.axis.y) * (90 * Time.deltaTime);
+                c.look = new Vector2(right.axis.x, game.InvertShipPitch ? -right.axis.y : right.axis.y) * (90 * Time.deltaTime);
                 c.move.x = 0;
-                c.roll = right.axis.x;
+                c.roll = left.axis.x;
             }
             else if (Mathf.Abs(right.axis.x) > 0.7f && Mathf.Abs(right.axis.x) >= Mathf.Abs(right.axis.y) && !turning) c.look.x = Mathf.Sign(right.axis.x) * 30;
             turning = Mathf.Abs(right.axis.x) > 0.4f;
@@ -354,6 +310,7 @@ namespace Infinigame
             {
                 pointerRay = new GameObject("Index menu pointer").AddComponent<LineRenderer>();
                 pointerRay.transform.SetParent(transform, false); pointerRay.sharedMaterial = Shapes.Beam(Color.white);
+                pointerRay.gameObject.layer = LayerMask.NameToLayer("UI");
                 pointerRay.positionCount = 2; pointerRay.startWidth = pointerRay.endWidth = 0.004f;
             }
             bool tracked = game.Player.Aim(XRNode.RightHand, out var hand, out var rotation);
@@ -362,34 +319,57 @@ namespace Infinigame
             var hud = game.GetComponent<Hud>();
             if (!tracked || !pointing) hud.HighlightPointer(null);
             if (!tracked || pointing) forearm?.ClearContact();
+            Vector3 finger = default;
             if (tracked)
             {
+                var arms = game.GetComponent<Arms>();
                 var ray = new Ray(hand, rotation * Vector3.forward);
+                bool fromWrist = !pointing && !game.Player.flying && game.Player.Armed && game.Player.Weapon.WristSight;
+                if (!game.Player.flying)
+                {
+                    finger = arms.RightIndexTip;
+                    if (fromWrist)
+                    {
+                        var port = arms.Muzzle(game.Player.Weapon);
+                        ray = new Ray(port.position, port.forward);
+                    }
+                }
+                void ShowPointer(Vector3 end)
+                {
+                    if (fromWrist) game.Battle.PointWristSight(Vector3.Distance(ray.origin, end));
+                    else
+                    {
+                        pointerRay.enabled = true;
+                        pointerRay.SetPosition(0, ray.origin); pointerRay.SetPosition(1, end);
+                    }
+                }
                 if (pointing)
                 {
-                    bool hit = hud.Point(hand, ray.direction, out c.pointer, out var end);
+                    bool hit = hud.Point(ray.origin, ray.direction, out c.pointer, out var end);
                     bool hovered = hud.HighlightPointer(hit ? c.pointer : (Vector2?)null);
-                    pointerRay.enabled = true; pointerRay.SetPosition(0, hand); pointerRay.SetPosition(1, end);
+                    ShowPointer(end);
                     if (hovered) pointerRay.startColor = pointerRay.endColor = new Color(0.65f, 1, 0.48f);
                     c.click = hit && selectTrigger && (hovered || game.Hermit.Talking);
                     if (c.click) c.confirm = false;
                 }
                 else
                 {
-                    bool touched = forearm != null && forearm.Touch(ray.GetPoint(0.1f), ref c);
+                    bool touched = forearm != null && forearm.Touch(finger, ref c);
                     if (forearm != null && forearm.Point(ray, out var end))
                     {
-                        pointerRay.enabled = true; pointerRay.SetPosition(0, hand); pointerRay.SetPosition(1, end);
-                        pointerRay.startColor = pointerRay.endColor = new Color(0.65f, 1, 0.48f);
-                        if (selectTrigger && !touched) forearm.Activate(forearm.At(end), ref c);
+                        ShowPointer(end);
+                        int button = forearm.At(end);
+                        if (button >= 0) pointerRay.startColor = pointerRay.endColor = new Color(0.65f, 1, 0.48f);
+                        if (selectTrigger && !touched && button >= 0) forearm.Activate(button, ref c);
                         c.interfaceActive = true;
                     }
+                    else if (!fromWrist && forearm != null && forearm.Reading) ShowPointer(ray.GetPoint(0.6f));
                     c.interfaceActive |= touched;
                     if (c.interfaceActive) c.interact = false;
                     if (c.interfaceActive) c.fire = false;
                 }
             }
-            if (wristMic && (right.trigger || tracked && forearm != null && forearm.HoldingMic(hand + rotation * Vector3.forward * 0.1f))) c.voice = true;
+            if (wristMic && (right.trigger || tracked && forearm != null && forearm.HoldingMic(finger))) c.voice = true;
             wristMic = c.voice;
             consumedFire = right.trigger && (consumedFire || pointing || c.interfaceActive);
             consumedLift = left.trigger && (consumedLift || pointing || c.interfaceActive);
@@ -521,8 +501,24 @@ namespace Infinigame
                     labels[i].color = new Color(0.55f, 0.92f, 1);
                     labels[i].rectTransform.anchorMin = Vector2.zero; labels[i].rectTransform.anchorMax = Vector2.one;
                     labels[i].rectTransform.offsetMin = new Vector2(8, 8); labels[i].rectTransform.offsetMax = new Vector2(-8, -8);
-                    labels[i].text = new[] { "FIRE", "LIFT", "USE", "···", "MENU", "MAP", "ARMS", "MIC", "RECALL", "SCAN", "BUILD", "VIEW", "ROBOT", "CLOAK", "DESCEND", "ASSIST" }[i];
+                    labels[i].text = new[] { "FIRE", "LIFT", "USE", "TOOLS", "MENU", "MAP", "ARMS", "MIC", "RECALL", "SCAN", "BUILD", "VIEW", "ROBOT", "CLOAK", "DESCEND", "ASSIST" }[i];
                 }
+                var tools = plates[3].transform;
+                var outline = Resources.Load<Sprite>("Visor/Outline");
+                foreach (bool screen in new[] { false, true })
+                {
+                    var icon = new GameObject(screen ? "Wrist display" : "Wrist strap", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+                    icon.transform.SetParent(tools, false);
+                    icon.sprite = outline;
+                    icon.color = labels[3].color;
+                    icon.raycastTarget = false;
+                    icon.rectTransform.anchorMin = screen ? new Vector2(0.31f, 0.52f) : new Vector2(0.41f, 0.47f);
+                    icon.rectTransform.anchorMax = screen ? new Vector2(0.69f, 0.75f) : new Vector2(0.59f, 0.81f);
+                    icon.rectTransform.offsetMin = icon.rectTransform.offsetMax = Vector2.zero;
+                }
+                labels[3].rectTransform.anchorMax = new Vector2(1, 0.54f);
+                labels[3].rectTransform.offsetMax = new Vector2(-4, 0);
+                labels[3].rectTransform.offsetMin = new Vector2(4, 2);
             }
             touchCanvas.enabled = HudActions && !VR;
             for (int i = 0; i < 2; i++)
@@ -537,6 +533,7 @@ namespace Infinigame
                 thumbs[i].rectTransform.sizeDelta = Vector2.one * (60 * Unit);
                 thumbs[i].rectTransform.anchoredPosition = i == 0 ? moveThumb * (40 * Unit) : Vector2.zero;
             }
+            plates[3].color = expanded ? new Color(0.09f, 0.31f, 0.37f, 0.96f) : plates[6].color;
             labels[8].text = game.Player.flying ? "AUTO" : "RECALL";
             labels[1].text = game.Player.flying ? "BOOST" : game.Player.Has(Gear.Thrusters) ? "THRUST" : "JUMP";
             for (int i = 0; i < labels.Length; i++)

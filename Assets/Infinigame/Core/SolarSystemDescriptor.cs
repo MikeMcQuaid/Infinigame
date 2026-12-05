@@ -163,15 +163,21 @@ namespace Infinigame.Core
             _ => Scar.Char,
         };
 
+        public bool CanDig(float3 direction, float size)
+        {
+            if (kind != BodyKind.Rock) return false;
+            foreach (var foundation in foundations)
+                if (math.distance(direction, math.normalizesafe(foundation.xyz)) * radius < size + foundation.w) return false;
+            return true;
+        }
+
         // Blows a crater this many metres across its radius, at this time on the clock of whoever
         // digs it. Only ground can be dug, and only so many times.
-        public void Dig(float3 direction, float size, float now = 0f)
+        public void Dig(float3 direction, float size, float now = 0f, bool rubble = false)
         {
-            if (kind != BodyKind.Rock) return;
             direction = math.normalize(direction);
-            foreach (var foundation in foundations)
-                if (math.distance(direction, math.normalizesafe(foundation.xyz)) * radius < size + foundation.w) return;
-            var blast = new Blast { crater = new float4(direction, size), scar = Blasted(direction), born = now, level = float.MinValue };
+            if (!CanDig(direction, size)) return;
+            var blast = new Blast { crater = new float4(direction, size), scar = rubble ? Scar.Char : Blasted(direction), born = now, level = float.MinValue };
             float3 east = math.normalize(math.cross(direction, math.abs(direction.y) < 0.9f ? new float3(0, 1, 0) : new float3(1, 0, 0))), north = math.cross(direction, east);
             float centre = GroundRadius(direction) - radius;
             // the lie of the land in rings round the middle, each this far out as a share of the crater's radius
@@ -297,7 +303,7 @@ namespace Infinigame.Core
         public uint seed;
         public BodyDescriptor[] bodies;
         public Moonfall moonfall;
-        public bool generated;
+        public bool generated, shortEarthRoute, longEarthRoute;
 
         public double3 PositionAt(int body, double time) => moonfall != null && moonfall.active && body == moonfall.moon ? moonfall.Position(this, time) : OrbitalPosition(body, time);
 

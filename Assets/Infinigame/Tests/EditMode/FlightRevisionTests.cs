@@ -7,6 +7,30 @@ namespace Infinigame.Tests
 {
     public class FlightRevisionTests
     {
+        [Test] public void FormationMatchesSpeedWithoutOrbitingAStationaryPoint()
+        {
+            float3 offset = new float3(0, 0, 50), up = new float3(0, 1, 0), cruise = new float3(120, 5, 40);
+            Assert.AreEqual(float3.zero, War.EscortVelocity(default, offset, default, up, 3, 0.02f));
+            Assert.AreEqual(cruise, War.EscortVelocity(cruise, offset, cruise, up, 7, 0.02f));
+            var closing = War.EscortVelocity(default, offset * 6, default, up, 3, 0.02f);
+            Assert.Greater(closing.z, 0);
+            Assert.Greater(math.abs(closing.x), 0);
+            Assert.Less(math.length(closing), 12);
+        }
+
+        [Test] public void RobotLasersStopAtTheGroundWithoutDiggingOrHittingTheFarSide()
+        {
+            var body = new BodyDescriptor { kind = BodyKind.Rock, radius = 100 };
+            float3 from = new float3(0, 105, 0), to = -from;
+            var foes = new List<Foe> { Combat.Spawn(FoeKind.Sentry, to, math.normalize(from), 1, 7) };
+            var strikes = new List<Strike>();
+            float health = foes[0].health;
+            var end = Combat.Ray(foes, body, from, math.normalize(to - from), 215, 10, false, default, strikes, robot: true);
+            Assert.That(end.y, Is.InRange(98f, 101f));
+            Assert.AreEqual(health, foes[0].health);
+            Assert.IsEmpty(strikes, "A blocked robot shot must not queue a crater and terrain remesh");
+        }
+
         [Test] public void OldCampaignSavesKeepTheirProgress()
         {
             Assert.AreEqual(10, Campaign.Won);
@@ -18,14 +42,21 @@ namespace Infinigame.Tests
         }
         [TestCase(1.6f)]
         [TestCase(20f)]
-        public void SurfacePackAcceleratesAlongHeadsetGazeAgainstLocalGravity(float gravity)
+        public void SurfacePackLiftsAndSteersIndependentlyOfHeadsetGaze(float gravity)
         {
             var body = new BodyDescriptor { kind = BodyKind.Rock, radius = 5000, surfaceGravity = gravity };
             var walker = new WalkerState { position = new float3(0, 5020, 0), height = 20, forward = new float3(0, 0, -1), fuel = 1 };
-            Walker.Step(ref walker, new WalkerInput { jump = true, gaze = new float3(0, 0, 1) }, body, 0.05f);
-            Assert.Greater(walker.velocity.z, 0.5f);
-            Assert.AreEqual(0, walker.velocity.y, 0.02f);
-            Assert.Less(walker.fuel, 1);
+            var desktop = walker;
+            var input = new WalkerInput { jump = true, move = new float2(0.6f, 0.8f) };
+            Walker.Step(ref desktop, input, body, 0.05f);
+            input.levelFlight = true;
+            input.pitch = 1.55f;
+            Walker.Step(ref walker, input, body, 0.05f);
+            Assert.AreEqual(desktop.velocity, walker.velocity);
+            Assert.AreEqual(0.2f, walker.velocity.y, 0.001f);
+            Assert.Less(walker.velocity.x, 0);
+            Assert.Less(walker.velocity.z, 0);
+            Assert.AreEqual(0.95f, walker.fuel, 0.001f);
         }
         [Test] public void ContactWithMoltenGroundHurtsUntilItCools()
         {
@@ -88,6 +119,19 @@ namespace Infinigame.Tests
             var strikes = new List<Strike>();
             Assert.AreEqual(0, Combat.Step(bolts, new List<Foe>(), new BodyDescriptor { radius = 0 }, float3.zero, float3.zero, 1, 0.2f, strikes, shield));
             Assert.IsTrue(strikes[0].shield);
+        }
+        [Test] public void PlanetaryShieldStopsIncomingFireAndLetsPilotsLeave()
+        {
+            var shield = new Shield { active = true, admitsExit = true, radius = 100 };
+            var outside = new float3(0, 0, 120);
+            Assert.IsTrue(shield.Blocks(outside, -outside, out var hit));
+            Assert.AreEqual(100, hit.z, 0.001f);
+            var destination = outside;
+            var velocity = outside;
+            Assert.IsFalse(shield.Bounce(float3.zero, ref destination, ref velocity, 3));
+            destination = float3.zero;
+            Assert.IsTrue(shield.Bounce(outside, ref destination, ref velocity, 3));
+            Assert.Greater(destination.z, 103);
         }
         [Test] public void StationAutopilotKeepsClearOfTheHull()
         {

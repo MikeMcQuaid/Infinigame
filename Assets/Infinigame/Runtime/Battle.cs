@@ -43,7 +43,9 @@ namespace Infinigame
         float raid, pack, ashore, launch, railCharge, nextCarve, nextScorch, railUntil;
         LineRenderer railTwin, sightLine;
         Transform sightSpot;
-        float sightRange, nextSightTrace, beamRange;
+        float sightRange, nextSightTrace, beamRange, wristMenuRange;
+        int wristMenuFrame = -1;
+        public void PointWristSight(float distance) { wristMenuFrame = Time.frameCount; wristMenuRange = distance; }
         Material beamLight, railLight;
         string previousWeapon;
         bool charging;
@@ -127,6 +129,8 @@ namespace Infinigame
         void LateUpdate()
         {
             if (sightLine != null && (game.Paused || game.Dead || game.Player.SystemView || game.Hermit.Talking || game.ShowControls || game.Buried || game.Fall.active)) { sightLine.enabled = false; sightSpot.gameObject.SetActive(false); charging = false; railCharge = 0; }
+            bool wristMenu = wristMenuFrame == Time.frameCount && !game.Player.flying;
+            if (wristMenu) { sightLine.enabled = true; sightSpot.gameObject.SetActive(false); }
             if (!game.Player.flying && (sightLine.enabled || Beaming))
             {
                 var port = game.GetComponent<Arms>().Muzzle(game.Player.Weapon);
@@ -135,7 +139,7 @@ namespace Infinigame
                     sightLine.SetPosition(0, port.position);
                     if (DeviceControls.VR)
                     {
-                        sightLine.SetPosition(1, port.position + port.forward * sightRange);
+                        sightLine.SetPosition(1, port.position + port.forward * (wristMenu ? wristMenuRange : sightRange));
                         if (sightSpot.gameObject.activeSelf) sightSpot.position = port.position + port.forward * (sightRange - 0.03f);
                     }
                 }
@@ -226,7 +230,14 @@ namespace Infinigame
             Foes.Add(foe);
         }
 
-        public float3 FriendlyFire(float3 from, float3 target, Weapon gun, bool wingmate = false)
+        public bool ClearShot(float3 from, float3 to)
+        {
+            if (!game.Outpost.Visible(from, to) || game.Outpost.Shield.Blocks(from, to - from, out _)) return false;
+            float reach = math.distance(from, to);
+            return Combat.TerrainHitDistance(game.System.ReferenceBody, from, math.normalizesafe(to - from), reach) > reach;
+        }
+
+        public float3 FriendlyFire(float3 from, float3 target, Weapon gun, bool wingmate = false, float3 inherit = default)
         {
             float3 direction = math.normalizesafe(target - from);
             if (gun.sweep)
@@ -237,8 +248,8 @@ namespace Infinigame
             }
             if (!gun.beam && !gun.rail && !gun.sweep && !gun.melee)
             {
-                int before = Bolts.Count; Combat.Fire(gun, from, direction, float3.zero, ref rnd, Bolts);
-                for (int i = before; i < Bolts.Count; i++) { var bolt = Bolts[i]; bolt.robot = true; Bolts[i] = bolt; }
+                int before = Bolts.Count; Combat.Fire(gun, from, direction, inherit, ref rnd, Bolts);
+                for (int i = before; i < Bolts.Count; i++) { var bolt = Bolts[i]; bolt.robot = true; bolt.wingmate = wingmate; Bolts[i] = bolt; }
                 return target;
             }
             float reach = math.distance(from, target);
@@ -328,7 +339,7 @@ namespace Infinigame
             float3 weaponPort = flying ? player.ship.position + math.rotate(player.ship.rotation, (float3)port) : (float3)wrist.position + system.Anchor;
             float3 muzzle = weapon.needs == Gear.BackMissiles ? player.BackpackPort : weaponPort;
             float3 forward = flying ? math.rotate(player.ship.rotation, new float3(0, 0, 1)) : (float3)view.transform.forward;
-            bool wristSight = !flying && (weapon.rail || weapon.beam || weapon.needs == Gear.BackMissiles);
+            bool wristSight = !flying && weapon.WristSight;
             float3 aimOrigin = DeviceControls.VR ? weaponPort : (float3)view.transform.position + system.Anchor;
             if (DeviceControls.VR && wristSight) forward = wrist.forward;
             bool aimMissile = DeviceControls.VR && weapon.needs == Gear.BackMissiles;

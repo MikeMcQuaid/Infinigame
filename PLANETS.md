@@ -1,6 +1,6 @@
 # Planet campaigns
 
-Earth has three regional broods with one, two and three linked minds. Each region needs its own robodog factory to control the ground population. A shipyard requires all regions on that world to be controlled. Ground robots suppress alien bodies; robot pilots suppress the reproducing alien fleet. Individual kills create opportunities, while factories maintain control.
+Earth has three regional broods with one, two and three linked minds. Each region needs its own robodog factory to control the ground population. Recover your ship, then establish the first shipyard on Luna. Ground robots suppress alien bodies; robot pilots suppress the reproducing alien fleet. Individual kills create opportunities, while factories maintain control.
 
 The mission table in `MISSIONS.md` is executable content. The encounter ideas below are the next design targets, not a claim that each specialised objective already exists.
 
