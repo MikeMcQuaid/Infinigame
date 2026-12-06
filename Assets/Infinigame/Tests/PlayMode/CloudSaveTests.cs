@@ -49,6 +49,62 @@ namespace Infinigame.Tests
         void Sync(int slot = 0) => service.Sync(slot, Slot, () => atTitle, _ => { }, () => true).GetAwaiter().GetResult();
         void Remote(string json, int slot = 0) => records[(account, slot)] = new CloudSaves.Copy { account = account, contents = json, tag = Guid.NewGuid().ToString() };
 
+        [Test] public void EmptyAccountsDoNotAccumulateDirectories()
+        {
+            for (int i = 0; i < 8; i++) { account = "visitor" + i; Sync(); }
+            Assert.IsEmpty(Directory.GetDirectories(directory, "icloud-*"));
+            Remote(Phone); Sync();
+            Assert.AreEqual(Phone, File.ReadAllText(Slot(0)));
+        }
+
+        [Test] public void CleanupReclaimsAbandonedFilesAndKeepsSavesAndUnrelatedFiles()
+        {
+            string accountFolder = Directory.CreateDirectory(Path.Combine(directory, "icloud-" + new string('A', 64))).FullName;
+            string stage = Path.Combine(accountFolder, "save3.json." + Guid.NewGuid().ToString("N") + ".tmp");
+            File.WriteAllText(stage, Phone);
+            File.SetLastWriteTimeUtc(stage, DateTime.UtcNow.AddDays(-2));
+            File.WriteAllText(Slot(0), Mac);
+            File.WriteAllText(Slot(0) + ".ancestor", "ancestor");
+            File.WriteAllText(Slot(0) + ".tmp", "in progress");
+            File.WriteAllText(Path.Combine(directory, "companion-state.json"), "obsolete");
+            string foreign = Path.Combine(directory, "notes.tmp");
+            File.WriteAllText(foreign, "keep"); File.SetLastWriteTimeUtc(foreign, DateTime.UtcNow.AddDays(-2));
+            CloudSaves.CleanLocalData(directory);
+            Assert.IsFalse(Directory.Exists(accountFolder));
+            Assert.IsFalse(File.Exists(Path.Combine(directory, "companion-state.json")));
+            Assert.AreEqual(Mac, File.ReadAllText(Slot(0)));
+            Assert.AreEqual("ancestor", File.ReadAllText(Slot(0) + ".ancestor"));
+            Assert.AreEqual("in progress", File.ReadAllText(Slot(0) + ".tmp"));
+            Assert.IsTrue(File.Exists(foreign));
+        }
+
+        [Test] public void ModelCacheReclaimsOldRequestsAndOnlyRecognisedLegacyBriefs()
+        {
+            string owned = Directory.CreateDirectory(Path.Combine(directory, "Infinigame-Oracle")).FullName;
+            string old = Directory.CreateDirectory(Path.Combine(owned, int.MaxValue + "-" + Guid.NewGuid().ToString("N"))).FullName;
+            using var process = System.Diagnostics.Process.GetCurrentProcess();
+            string active = Directory.CreateDirectory(Path.Combine(owned, process.Id + "-" + Guid.NewGuid().ToString("N"))).FullName;
+            File.WriteAllText(Path.Combine(old, "instructions.txt"), "old");
+            Directory.SetLastWriteTimeUtc(active, DateTime.UtcNow.AddDays(-2));
+            string legacy = Directory.CreateDirectory(Path.Combine(directory, "oracle")).FullName;
+            string brief = Path.Combine(legacy, "123abc45.txt"), foreign = Path.Combine(legacy, "abc12345.txt");
+            File.WriteAllText(brief, "You are Pip, the traveller's Foundry recovery robot and copilot.");
+            File.WriteAllText(foreign, "unrelated");
+            foreach (string file in new[] { brief, foreign }) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddDays(-2));
+            Oracle.CleanToolCache(directory);
+            Assert.IsFalse(Directory.Exists(old)); Assert.IsTrue(Directory.Exists(active));
+            Assert.IsFalse(File.Exists(brief)); Assert.IsTrue(File.Exists(foreign));
+        }
+
+        [Test] public void FailedReplaceDiscardsOnlyItsOwnStagingFile()
+        {
+            string path = Path.Combine(directory, "occupied");
+            Directory.CreateDirectory(path);
+            Assert.Throws<IOException>(() => CloudSaves.Replace(path, Mac));
+            Assert.IsEmpty(Directory.GetFiles(directory));
+            Assert.IsTrue(Directory.Exists(path));
+        }
+
         [Test] public void ThreeSlotsMigrateOfflineRetryAndDeleteIndependently()
         {
             File.WriteAllText(Slot(0), Mac); Remote(Phone, 1); Remote(Next, 2);

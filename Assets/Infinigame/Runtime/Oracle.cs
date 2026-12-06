@@ -168,7 +168,46 @@ namespace Infinigame
             }
 #else
             if (File.Exists(path)) JsonUtility.FromJsonOverwrite(File.ReadAllText(path), held);
+            if (!Application.isMobilePlatform && !Application.isBatchMode) CleanToolCache(Path.GetTempPath());
 #endif
+        }
+
+        public static void CleanToolCache(string temp)
+        {
+            try
+            {
+                string owned = Path.Combine(temp, "Infinigame-Oracle");
+                if (Directory.Exists(owned) && (File.GetAttributes(owned) & FileAttributes.ReparsePoint) == 0)
+                    foreach (string dir in Directory.EnumerateDirectories(owned))
+                    {
+                        string[] name = Path.GetFileName(dir).Split('-');
+                        if (name.Length != 2 || !int.TryParse(name[0], out int pid) || pid < 1 || !Guid.TryParseExact(name[1], "N", out _)
+                            || (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) continue;
+                        try
+                        {
+                            using var process = Process.GetProcessById(pid);
+                            if (!process.HasExited) continue;
+                        }
+                        catch (ArgumentException) { } // The owner has exited.
+                        catch (InvalidOperationException) { } // The owner exited during the lookup.
+                        catch (System.ComponentModel.Win32Exception) { continue; }
+                        Directory.Delete(dir, true);
+                    }
+
+                // Older versions used a shared temp folder. Only recognise the game's own briefs.
+                string legacy = Path.Combine(temp, "oracle");
+                if (!Directory.Exists(legacy) || (File.GetAttributes(legacy) & FileAttributes.ReparsePoint) != 0) return;
+                foreach (string file in Directory.EnumerateFiles(legacy, "*.txt"))
+                {
+                    if (!Regex.IsMatch(Path.GetFileName(file), @"^[a-f0-9]{8}\.txt$") || File.GetLastWriteTimeUtc(file) >= DateTime.UtcNow.AddDays(-1)
+                        || (File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0 || new FileInfo(file).Length > 65536) continue;
+                    string brief = File.ReadAllText(file);
+                    if (brief.Contains("the traveller's Foundry recovery robot and copilot.") || brief.StartsWith("You write for this expedition in UK English. Write a fresh, brief version"))
+                        File.Delete(file);
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         static void Keep()
@@ -544,14 +583,11 @@ namespace Infinigame
         // empty folder to stand in, and it reports as a line of JSON for each thing it does.
         static Answer Codex(string model, string effort, string persona, string prompt)
         {
-            string folder = Path.Combine(Path.GetTempPath(), "oracle"), brief = Path.Combine(folder, $"{(uint)persona.GetHashCode():x8}.txt");
-            Directory.CreateDirectory(folder);
-            File.WriteAllText(brief, persona);
-            (int code, string output, string errors) Exec(string[] without) => Start(1, Patience, new[]
+            (int code, string output, string errors) Exec(string[] without) => Execute(1, Patience, null, new[]
             {
                 "exec", "--json", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules",
-                "-C", folder, "-m", model, "-c", $"model_reasoning_effort={Json(effort)}", "-c", $"model_instructions_file={Json(brief)}",
-            }.Concat(without.Prepend("shell_tool").SelectMany(feature => new[] { "--disable", feature })).Append(prompt).ToArray());
+                "-m", model, "-c", $"model_reasoning_effort={Json(effort)}",
+            }.Concat(without.Prepend("shell_tool").SelectMany(feature => new[] { "--disable", feature })).Append(prompt).ToArray(), persona);
             var (code, output, errors) = Exec(Spare);
             // a codex that no longer knows one of those names says so and stops: ask again with only the one that matters
             if (code != 0 && errors.Contains("Unknown feature flag")) (code, output, errors) = Exec(new string[0]);
@@ -573,7 +609,7 @@ namespace Infinigame
 
         // Runs one of the makers' tools and waits for it: its exit code and what it printed.
         static (int code, string output, string errors) Start(int tool, int patience, params string[] arguments) => Execute(tool, patience, null, arguments);
-        static (int code, string output, string errors) Execute(int tool, int patience, Action<string> onLine, string[] arguments)
+        static (int code, string output, string errors) Execute(int tool, int patience, Action<string> onLine, string[] arguments, string persona = null)
         {
             int voice = tool == 1 ? 1 : 0;
 #if (UNITY_IOS || UNITY_ANDROID) && !UNITY_EDITOR
@@ -598,38 +634,54 @@ namespace Infinigame
             }
             if (found == null)
                 throw new FileNotFoundException($"No way to reach {Voices[voice]}. Give the game a key or sign in from the menu, or install {Makers[voice]}'s {Tools[tool]} (script/bootstrap does).");
-            // an agent looks about the folder it is started in: it gets an empty one
-            string folder = Path.Combine(Path.GetTempPath(), "oracle");
+            using var instance = Process.GetCurrentProcess();
+            string folder = Path.Combine(Path.GetTempPath(), "Infinigame-Oracle", instance.Id + "-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(folder);
-            var start = new ProcessStartInfo
+            try
             {
-                FileName = found, WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-                // an app started from the Finder has no locale either, and without one a curly apostrophe arrives as three question marks
-                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
-            };
-            if (entry != null) start.ArgumentList.Add(entry);
-            foreach (string argument in arguments) start.ArgumentList.Add(argument);
-            using var process = Process.Start(start);
-            // nothing is fed to it, and it must not wait for anything
-            process.StandardInput.Close();
-            // read both pipes as they fill so neither can block the tool
-            async Task<string> ReadLines(StreamReader reader)
-            {
-                if (onLine == null) return await reader.ReadToEndAsync().ConfigureAwait(false);
-                var lines = new StringBuilder();
-                string line;
-                while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null) { onLine(line); lines.AppendLine(line); }
-                return lines.ToString();
+                if (persona != null)
+                {
+                    string brief = Path.Combine(folder, "instructions.txt");
+                    File.WriteAllText(brief, persona);
+                    arguments = arguments.Take(2).Concat(new[] { "-C", folder, "-c", $"model_instructions_file={Json(brief)}" }).Concat(arguments.Skip(2)).ToArray();
+                }
+                var start = new ProcessStartInfo
+                {
+                    FileName = found, WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true,
+                    RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                    // an app started from the Finder has no locale either, and without one a curly apostrophe arrives as three question marks
+                    StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+                };
+                if (entry != null) start.ArgumentList.Add(entry);
+                foreach (string argument in arguments) start.ArgumentList.Add(argument);
+                using var process = Process.Start(start);
+                // nothing is fed to it, and it must not wait for anything
+                process.StandardInput.Close();
+                // read both pipes as they fill so neither can block the tool
+                async Task<string> ReadLines(StreamReader reader)
+                {
+                    if (onLine == null) return await reader.ReadToEndAsync().ConfigureAwait(false);
+                    var lines = new StringBuilder();
+                    string line;
+                    while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null) { onLine(line); lines.AppendLine(line); }
+                    return lines.ToString();
+                }
+                var output = ReadLines(process.StandardOutput);
+                var errors = ReadLines(process.StandardError);
+                if (!process.WaitForExit(patience))
+                {
+                    process.Kill();
+                    process.WaitForExit();
+                    throw new TimeoutException($"{Voices[voice]} took too long to answer.");
+                }
+                return (process.ExitCode, output.Result.Trim(), errors.Result.Trim());
             }
-            var output = ReadLines(process.StandardOutput);
-            var errors = ReadLines(process.StandardError);
-            if (!process.WaitForExit(patience))
+            finally
             {
-                process.Kill();
-                throw new TimeoutException($"{Voices[voice]} took too long to answer.");
+                try { Directory.Delete(folder, true); }
+                catch (IOException) { } // A terminating tool may still hold its directory on Windows.
+                catch (UnauthorizedAccessException) { }
             }
-            return (process.ExitCode, output.Result.Trim(), errors.Result.Trim());
 #endif
         }
 

@@ -274,11 +274,10 @@ namespace Infinigame
                     hostileShips = (int)front.alienShips, ships = (int)front.ships, factory = front.factory, shipyard = front.shipyard }).ToArray();
             string snapshot = JsonUtility.ToJson(new State { stage = game.Stage, depth = game.Depth, location = system.ReferenceBody.name, level = game.Progression.level, experience = game.Progression.experience,
                 objective = game.Objective, power = (int)game.Player.energy, health = (int)game.Player.health, hull = (int)(100 * game.Player.hull / game.Player.MaxHull), altitude = (int)game.Player.Altitude, worlds = states });
-            System.IO.File.WriteAllText(System.IO.Path.Combine(Application.persistentDataPath, "companion-state.json"), snapshot);
             if (!game.FactoryUnlocked) persona = "The traveller has not escaped the first burrow. Keep construction, factories and escorts undisclosed, even when asked. Focus on the current objective. " + persona;
             persona = persona.Substring(0, math.min(persona.Length, 4000));
             string prompt = "System state (JSON, facts only): " + snapshot + "\n"
-                + string.Join("\n", game.Talk.Skip(math.max(0, game.Talk.Count - 6)).Select((line, i) => (i % 2 == 0 ? "Traveller: " : "Robot: ") + line.Substring(0, math.min(line.Length, 240))))
+                + string.Join("\n", game.Talk.Select((line, i) => (i % 2 == 0 ? "Traveller: " : "Robot: ") + line))
                 + "\nTraveller: " + words;
 
             string writer = Oracle.Writer.ToUpperInvariant();

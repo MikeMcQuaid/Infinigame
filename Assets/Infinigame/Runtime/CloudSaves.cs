@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -34,11 +36,37 @@ namespace Infinigame
 
         public static void Replace(string path, string text)
         {
-            if (text == null) { File.Delete(path); return; }
-            string temp = path + ".tmp";
-            File.WriteAllText(temp, text);
-            if (File.Exists(path)) File.Replace(temp, path, null);
-            else File.Move(temp, path);
+            if (text == null) { if (File.Exists(path)) File.Delete(path); return; }
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temp, text);
+                if (File.Exists(path)) File.Replace(temp, path, null);
+                else File.Move(temp, path);
+            }
+            finally { File.Delete(temp); }
+        }
+
+        public static void CleanLocalData(string root)
+        {
+            if (!Directory.Exists(root)) return;
+            File.Delete(Path.Combine(root, "companion-state.json"));
+            foreach (string folder in Directory.EnumerateDirectories(root, "icloud-*").Append(root))
+            {
+                if (folder != root && (!Regex.IsMatch(Path.GetFileName(folder), @"^icloud-[0-9A-F]{64}$")
+                    || (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0)) continue;
+                foreach (string file in Directory.EnumerateFiles(folder, "*.tmp"))
+                {
+                    if (Regex.IsMatch(Path.GetFileName(file), @"^(?:save[23]?\.json(?:\.ancestor)?|icloud-(?:first|current)|achievement-device|achievements-(?:guest|[0-9A-F]{64})\.json)(?:\.[0-9a-f]{32})?\.tmp$")
+                        && File.GetLastWriteTimeUtc(file) < DateTime.UtcNow.AddDays(-1)) File.Delete(file);
+                }
+                if (folder != root && !Directory.EnumerateFileSystemEntries(folder).Any())
+                {
+                    try { Directory.Delete(folder); }
+                    catch (IOException) { } // Another instance may have started writing here.
+                }
+            }
         }
 
         static string Digest(string text)
@@ -79,7 +107,6 @@ namespace Infinigame
                 if (folder != DirectoryPath && !atTitle()) return;
                 Array.Clear(Conflicts, 0, Conflicts.Length);
                 Array.Clear(Unreadable, 0, Unreadable.Length);
-                Directory.CreateDirectory(folder);
                 Replace(Path.Combine(root, "icloud-current"), owner);
                 account = owner;
                 if (DirectoryPath != folder) { DirectoryPath = folder; changed(-1); }

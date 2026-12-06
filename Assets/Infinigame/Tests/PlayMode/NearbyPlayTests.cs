@@ -16,6 +16,7 @@ namespace Infinigame.Tests
         [Serializable] class Join { public int protocol = Game.Protocol, generator = Game.Generator; public string name = "Pilot", id = Guid.NewGuid().ToString("N"); }
         [Serializable] class Opening { public bool buried; public int hands, phase; public float elapsed; }
         [Serializable] class Welcome { public bool cheated, invulnerable; public int missionReset, mends, refits; public float3 hole, homeBerth, robot, robotFacing; public Opening recovery; public uint seed; public int stage, kit, depth, left; public Game.Pilot host, returning; public Moonfall fall; public Presence presence; public List<Ruin> ruins; public List<Colony> colonies; }
+        [Serializable] class StoredParty { public Welcome party; }
         [Serializable] class Ground { public int world; public Blast[] marks; }
         [Serializable] class NetworkShot { public int slot, world; public float3 from, aim; }
         [Serializable] class View { public Opening recovery; public bool paused; public int world, stage, left; public double clock; public Game.Pilot[] pilots; public Foe[] foes; public Bolt[] bolts; public int[] doors; }
@@ -277,6 +278,22 @@ namespace Infinigame.Tests
                 Assert.AreEqual(Home, Solar.Reference);
             }
             finally { foreach (var client in clients) client.Dispose(); }
+        }
+
+        [UnityTest]
+        public IEnumerator ObsoleteMultiplayerCheckpointLeavesTheSoloSave()
+        {
+            uint CheckpointSeed() => JsonUtility.FromJson<StoredParty>(
+                File.ReadAllText(Path.Combine(Application.persistentDataPath, Game.SaveFile))).party?.seed ?? 0;
+
+            game.Jump(Campaign.FirstBurrow);
+            yield return HostExpedition();
+            yield return Choose("Multiplayer");
+            yield return Pick("Stop hosting");
+            Assert.AreEqual(game.Seed, CheckpointSeed(), "The current mission can resume offline");
+            game.Jump(Campaign.SecondBurrow);
+            game.Write();
+            Assert.Zero(CheckpointSeed(), "The old mission's terrain and encounters are no longer usable");
         }
 
         [UnityTest]

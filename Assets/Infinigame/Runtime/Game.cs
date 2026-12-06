@@ -312,7 +312,7 @@ namespace Infinigame
         // Where a key is taken from. Tests supply their own.
         public static Func<string> Clipboard = () => GUIUtility.systemCopyBuffer;
         // A line of news for the HUD, and when it broke.
-        public string Notice { get; private set; }
+        public string Notice { get; internal set; }
         public float NoticeAt { get; private set; } = float.MinValue;
 
         public bool CanWarp => false;
@@ -370,6 +370,7 @@ namespace Infinigame
             if (File.Exists(SlotPath(slot)))
             {
                 JsonUtility.FromJsonOverwrite(File.ReadAllText(SlotPath(slot)), read);
+                TrimConversation(read.talk ??= new List<string>());
                 if (read.version < 5)
                 {
                     // Retired surface missions have no walls in the new citadel.
@@ -452,6 +453,12 @@ namespace Infinigame
                 Resources.Load<TextAsset>("FACTIONS").text, Resources.Load<TextAsset>("COLONIES").text);
             Application.targetFrameRate = 60;
             Cursor.lockState = CursorLockMode.Locked;
+            if (SaveFile == "save.json" && !Application.isBatchMode)
+            {
+                try { CloudSaves.CleanLocalData(Application.persistentDataPath); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
             cloud = OpenCloud(Application.persistentDataPath);
             collection = AchievementCollection.Open(achievementNews.Enqueue);
             // the slot played last is the one written last
@@ -1720,20 +1727,31 @@ namespace Infinigame
             Write();
         }
 
+        static void TrimConversation(List<string> lines)
+        {
+            if (lines.Count > 6) lines.RemoveRange(0, lines.Count - 6);
+            for (int i = 0; i < lines.Count; i++)
+            {
+                string line = lines[i] ?? "";
+                lines[i] = line.Length <= 240 ? line : line.Substring(0, char.IsHighSurrogate(line[239]) ? 239 : 240);
+            }
+        }
+
         public void Write(bool checkpoint = true)
         {
+            TrimConversation(save.talk);
             if (guest) { WritePersonal(); return; }
             worldDirty = true;
-            if (checkpoint && (link.Hosting || SavedParty != null) && Ready && !Title && !Dead && encounterWorld < 0) SaveCheckpoint();
+            save.party = SavedParty;
+            if (checkpoint && (link.Hosting || save.party != null) && Ready && !Title && !Dead && encounterWorld < 0) SaveCheckpoint();
             if (collection != null && collection.Owner.Length > 0)
             {
                 save.achievementOwner = collection.Owner;
                 save.achievements = collection.Book;
             }
             string json = JsonUtility.ToJson(save);
-            if (cloud == null) { File.WriteAllText(SlotPath(Slot), json); return; }
             CloudSaves.Replace(SlotPath(Slot), json);
-            if (!cloud.Offline) nextCloudCheck = Mathf.Min(nextCloudCheck, Time.unscaledTime + 3);
+            if (cloud != null && !cloud.Offline) nextCloudCheck = Mathf.Min(nextCloudCheck, Time.unscaledTime + 3);
         }
     }
 }

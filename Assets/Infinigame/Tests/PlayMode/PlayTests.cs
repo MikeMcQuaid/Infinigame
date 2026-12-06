@@ -1259,7 +1259,7 @@ namespace Infinigame.Tests
         {
             Oracle.Voice = 1;
             // codex reports each thing it does as a line of JSON: its answer, and what the turn took
-            Oracle.Tools[1] = StandIn("codex-signed-in", "printf '%s\\n' '{\"type\":\"thread.started\",\"thread_id\":\"t\"}' '{\"type\":\"turn.started\"}' " +
+            Oracle.Tools[1] = StandIn("codex-signed-in", "cat instructions.txt > \"$0.persona\"\nprintf '%s\\n' '{\"type\":\"thread.started\",\"thread_id\":\"t\"}' '{\"type\":\"turn.started\"}' " +
                 "'{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"agent_message\",\"text\":\"A fir, as you\u2019d expect.\"}}' " +
                 "'{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":11052,\"cached_input_tokens\":7296,\"output_tokens\":5}}'");
             var reply = Oracle.Run("Be a \"field\" guide.", "Describe a fir.\nBriefly.");
@@ -1272,7 +1272,10 @@ namespace Infinigame.Tests
             Assert.AreEqual("shell_tool", asked[System.Array.IndexOf(asked, "--disable") + 1]);
             StringAssert.StartsWith(Path.GetTempPath(), asked[System.Array.IndexOf(asked, "-C") + 1]);
             // the persona takes the place of its own instructions, and the question is the last thing it is given
-            Assert.AreEqual("Be a \"field\" guide.", File.ReadAllText(asked.Single(argument => argument.StartsWith("model_instructions_file=")).Split('"')[1]));
+            Assert.AreEqual("Be a \"field\" guide.", File.ReadAllText(Oracle.Tools[1] + ".persona"));
+            CollectionAssert.Contains(asked, "model_instructions_file=\"" + Path.Combine(asked[System.Array.IndexOf(asked, "-C") + 1], "instructions.txt") + "\"");
+            Assert.IsFalse(Directory.Exists(asked[System.Array.IndexOf(asked, "-C") + 1]));
+            File.Delete(Oracle.Tools[1] + ".persona");
             CollectionAssert.AreEqual(new[] { "Describe a fir.", "Briefly." }, asked.Skip(asked.Length - 2));
             Assert.AreEqual("ASKED 1 TIME   ·   11,052 TOKENS IN   ·   5 OUT", Oracle.Used(1));
 
@@ -1800,6 +1803,33 @@ namespace Infinigame.Tests
             Assert.AreEqual(0, Solar.Reference);
             Assert.AreNotEqual(0, Player.Ahead, "the nearest world, not the far-off sun");
             Assert.Greater(Player.Range, 1000f);
+        }
+
+        [UnityTest]
+        public IEnumerator FrameLogRollsOverDuringPlayAndRetainsItsHeadings()
+        {
+            string prior = FrameLog.File;
+            string file = FrameLog.File = Path.Combine(Application.temporaryCachePath, System.Guid.NewGuid() + ".log");
+            var holder = new GameObject("Frame log rollover");
+            try
+            {
+                // Leave room for the session header, then cross the limit by writing samples.
+                using (var stream = File.Create(file)) stream.SetLength(2 * 1024 * 1024 - 2048);
+                FrameLog.Every = 0;
+                holder.AddComponent<FrameLog>().game = game;
+                for (int i = 0; i < 40; i++) yield return null;
+                Assert.Less(new FileInfo(file).Length, 32768);
+                string[] lines = File.ReadAllLines(file);
+                StringAssert.Contains(" Unity ", lines[0]);
+                StringAssert.StartsWith("time\tfps", lines[3]);
+                Assert.Greater(lines.Length, 4);
+            }
+            finally
+            {
+                Object.DestroyImmediate(holder);
+                File.Delete(file);
+                FrameLog.File = prior;
+            }
         }
 
         [UnityTest]

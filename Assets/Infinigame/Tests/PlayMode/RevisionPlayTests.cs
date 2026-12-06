@@ -13,6 +13,15 @@ namespace Infinigame.Tests
 
 
         [UnityTest]
+        public IEnumerator HudReleasesANoticeAfterItFades()
+        {
+            yield return Press(new Controls { menu = true });
+            game.Notify("Suit online");
+            yield return Seconds(6);
+            Assert.IsNull(game.Notice);
+        }
+
+        [UnityTest]
         public IEnumerator ConstructionReportsTheSelectedSiteInPlay()
         {
             game.Jump(Campaign.SecondBurrow);
