@@ -31,7 +31,9 @@ namespace Infinigame
         float refresh = 60;
         public float Fps { get; private set; }
         public string Status => $"{Fps:0} FPS · LOD {LodSettings.Adaptive:0.00} · RES {ScalableBufferManager.widthScaleFactor:0.00}";
+        const int LogBytes = 2 * 1024 * 1024;
         StreamWriter log;
+        string header;
 
         // Says whether jobs really are compiled by Burst: the managed half is left out when they are.
         [BurstCompile]
@@ -58,18 +60,34 @@ namespace Infinigame
             string[] arguments = Environment.GetCommandLineArgs();
             int named = Array.IndexOf(arguments, "-frameLog");
             string path = File ?? (named >= 0 && named + 1 < arguments.Length ? arguments[named + 1]
-                : Application.isEditor ? "Logs/frames.log" : Path.Combine(Application.persistentDataPath, "frames.log"));
+                : Application.isEditor ? "Logs/frames.log" : Path.Combine(Application.temporaryCachePath, "frames.log"));
+            if (!Application.isEditor && !Application.isBatchMode && File == null && named < 0 && Application.persistentDataPath != Application.temporaryCachePath)
+            {
+                try { System.IO.File.Delete(Path.Combine(Application.persistentDataPath, "frames.log")); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
-            log = new StreamWriter(path, true) { AutoFlush = true };
+            var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read);
+            stream.Seek(0, SeekOrigin.End);
+            log = new StreamWriter(stream) { AutoFlush = true };
 
             var flag = new NativeArray<int>(1, Allocator.TempJob);
             new Probe { compiled = flag }.Schedule().Complete();
             var screen = Screen.currentResolution;
-            log.WriteLine($"# {DateTime.Now:yyyy-MM-dd HH:mm:ss}  Infinigame {Application.version}  Unity {Application.unityVersion}  {(Application.isEditor ? "editor" : "player")}");
-            log.WriteLine($"# {SystemInfo.deviceModel}  {SystemInfo.processorType} x{SystemInfo.processorCount}  {SystemInfo.graphicsDeviceName}  {SystemInfo.operatingSystem}");
-            log.WriteLine($"# screen {screen.width}x{screen.height} at {screen.refreshRateRatio.value:0} Hz  vsync every {QualitySettings.vSyncCount}  target {Application.targetFrameRate}  HDR {HDROutputSettings.main.active}  build {Application.buildGUID}  burst {(flag[0] == 1 ? "yes" : "NO")}");
-            log.WriteLine("time\tfps\tmedian_ms\tp95_ms\tp99_ms\tworst_ms\tmain_ms\twork_ms\trender_ms\tgpu_ms\tdetail\tpixels\twhere\tdoing\tspeed\tpatches\tplants\tring_cells\tfoes\tdepth\tstage\tmanaged_mb\tcorpses\thdr\tadaptive_lod\tresolution_scale\tactive_corpses");
+            header = string.Join("\n",
+                $"# {DateTime.Now:yyyy-MM-dd HH:mm:ss}  Infinigame {Application.version}  Unity {Application.unityVersion}  {(Application.isEditor ? "editor" : "player")}",
+                $"# {SystemInfo.deviceModel}  {SystemInfo.processorType} x{SystemInfo.processorCount}  {SystemInfo.graphicsDeviceName}  {SystemInfo.operatingSystem}",
+                $"# screen {screen.width}x{screen.height} at {screen.refreshRateRatio.value:0} Hz  vsync every {QualitySettings.vSyncCount}  target {Application.targetFrameRate}  HDR {HDROutputSettings.main.active}  build {Application.buildGUID}  burst {(flag[0] == 1 ? "yes" : "NO")}",
+                "time\tfps\tmedian_ms\tp95_ms\tp99_ms\tworst_ms\tmain_ms\twork_ms\trender_ms\tgpu_ms\tdetail\tpixels\twhere\tdoing\tspeed\tpatches\tplants\tring_cells\tfoes\tdepth\tstage\tmanaged_mb\tcorpses\thdr\tadaptive_lod\tresolution_scale\tactive_corpses");
+            WriteHeader();
             flag.Dispose();
+        }
+
+        void WriteHeader()
+        {
+            if (log.BaseStream.Position >= LogBytes) log.BaseStream.SetLength(0);
+            log.WriteLine(header);
         }
 
         void Update()
@@ -100,6 +118,7 @@ namespace Infinigame
             var body = system.Bodies[system.Reference];
             string doing = game.Dead ? "dead" : game.Title ? "title" : game.Paused || game.ShowControls || game.Hermit.Talking ? "paused" : player.SystemView ? "map" : !player.flying ? "foot" : player.ship.landed ? "landed" : player.Autopilot ? "autopilot" : "flying";
             int Count<T>(Func<T, int> of) where T : Component => body.TryGetComponent(out T part) ? of(part) : 0;
+            if (log.BaseStream.Position >= LogBytes) WriteHeader();
             log.WriteLine(string.Join("\t",
                 Time.realtimeSinceStartup.ToString("0"), (frames.Count / since).ToString("0.0"), At(0.5f).ToString("0.0"), At(0.95f).ToString("0.0"), At(0.99f).ToString("0.0"),
                 frames[frames.Count - 1].ToString("0.0"), (main / math.max(timed, 1)).ToString("0.0"), (work / math.max(timed, 1)).ToString("0.0"), (render / math.max(timed, 1)).ToString("0.0"), (gpu / math.max(timed, 1)).ToString("0.0"),

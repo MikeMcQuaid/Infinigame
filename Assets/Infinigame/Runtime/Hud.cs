@@ -727,8 +727,10 @@ namespace Infinigame
                 binding.label.text = DeviceControls.VR ? binding.key : ControlName(binding.key);
                 binding.label.fontSize = DeviceControls.VR ? 20 : DeviceControls.Deck ? 25 : 22;
             }
+            bool recentNotice = now - game.NoticeAt < NewsStays;
+            Show(news, playing && recentNotice, recentNotice ? 6f : 1.2f);
+            if (!recentNotice && news.alpha == 0) game.Notice = null;
             newsText.text = game.Notice;
-            Show(news, playing && now - game.NoticeAt < NewsStays, now - game.NoticeAt < NewsStays ? 6f : 1.2f);
             helpHint.fontSize = DeviceControls.VR ? 22 : 13;
             ((RectTransform)hint.transform).anchoredPosition = cardRect.anchoredPosition + Vector2.up * (cardRect.rect.height + 6);
             Show(hint, (now - game.Began < 14f || DeviceControls.VR && player.Seated) && playing && !game.ShowControls, 1f);

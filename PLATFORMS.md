@@ -95,7 +95,7 @@ Proton Experimental is the starting compatibility choice used by this repository
 
 ## Retrieving iPhone and iPad performance logs
 
-The device build writes `frames.log` in the application's Documents directory. After reproducing a slowdown for a few minutes, connect the device to your Mac, open Xcode's device manager, select Infinigame under installed applications and use **Download Container**. Open the downloaded `.xcappdata` package and find `AppData/Documents/frames.log`. Copy it into this repository's ignored `Logs/` folder and run `./script/performance Logs/ipad-frames.log` (using the copied file's actual name).
+The device build writes `frames.log` in the application's cache directory. After reproducing a slowdown for a few minutes, connect the device to your Mac, open Xcode's device manager, select Infinigame under installed applications and use **Download Container**. Open the downloaded `.xcappdata` package and look under `AppData/Library/Caches` for `frames.log`. Copy it into this repository's ignored `Logs/` folder and run `./script/performance Logs/ipad-frames.log` (using the copied file's actual name).
 
 For a stall that the summary cannot explain, use Xcode **Product > Profile** on the connected device. Use Time Profiler for CPU stalls and Metal System Trace for rendering. Measure a release build on the device, not the simulator. Record whether the slowdown happens when entering a burrow, spawning a corpse, opening a factory or entering orbit. Apple's [Metal tools](https://developer.apple.com/metal/tools/) explain the GPU capture and trace tools.
 

@@ -770,7 +770,10 @@ namespace Infinigame
         [Serializable] class PersonalProgress { public Progression levels; public int credited; }
         void WritePersonal()
         {
-            if (progressKey != null) PlayerPrefs.SetString(progressKey, JsonUtility.ToJson(new PersonalProgress { levels = Progression, credited = receivedExperience }));
+            if (progressKey == null) return;
+            if (receivedExperience == 0 && Progression.level == 1 && Progression.experience == 0 && Progression.ranks.All(rank => rank == 0))
+                PlayerPrefs.DeleteKey(progressKey);
+            else PlayerPrefs.SetString(progressKey, JsonUtility.ToJson(new PersonalProgress { levels = Progression, credited = receivedExperience }));
         }
         void PartyInterrupted(bool value)
         {

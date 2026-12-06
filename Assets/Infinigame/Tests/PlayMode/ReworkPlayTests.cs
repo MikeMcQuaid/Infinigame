@@ -209,6 +209,8 @@ namespace Infinigame.Tests
             game.GetComponent<VoiceInput>().Toggle();
             Assert.Zero(asked, "A disconnected robot must not open the microphone");
             Oracle.Voice = 0;
+            for (int i = 0; i < 8; i++) game.Talk.Add(new string((char)(65 + i), 300));
+            game.Write();
             VoiceInput.Capture = mic =>
             {
                 Assert.IsTrue(game.Hermit.Talking);
@@ -223,7 +225,9 @@ namespace Infinigame.Tests
             StringAssert.Contains("\"power\"", lastPrompt);
             Assert.Less(lastPrompt.Length, 6500);
             Assert.LessOrEqual(lastPersona.Length, 4000);
-            Assert.IsTrue(File.Exists(Path.Combine(Application.persistentDataPath, "companion-state.json")));
+            Assert.AreEqual(6, game.Talk.Count);
+            Assert.IsTrue(game.Talk.TrueForAll(line => line.Length <= 240));
+            Assert.AreEqual("How much power do I have?", game.Talk[4]);
             yield return Press(new Controls { menu = true });
             game.Battle.Foes.Clear();
             float3 eye = (float3)Camera.main.transform.position + Solar.Anchor;
