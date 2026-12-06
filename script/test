@@ -34,6 +34,11 @@ xcrun clang++ -fobjc-arc -framework Foundation -framework CloudKit -framework Se
   script/lib/CloudUploadTests.mm -o $out/cloud-uploads
 $out/cloud-uploads "$PWD/tmp"
 
+echo "==> Testing iPhone and iPad audio session changes with Mac Catalyst"
+xcrun clang++ -fobjc-arc -target "$(uname -m)-apple-ios16.0-macabi" -isysroot "$(xcrun --sdk macosx --show-sdk-path)" \
+  -framework Foundation -framework AVFoundation -framework Speech script/lib/AudioPlaybackTests.mm -o $out/audio-playback
+$out/audio-playback
+
 for dll in "$scripting/NetStandard/ref/2.1.0/netstandard.dll" "$scripting"/NetStandard/compat/2.1.0/shims/netfx/*.dll \
   "$managed"/UnityEngine*.dll "$managed/Unity.Scripting.dll"; do
   echo "-r:\"$dll\""

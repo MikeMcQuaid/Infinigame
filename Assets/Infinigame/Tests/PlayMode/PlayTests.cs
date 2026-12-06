@@ -1851,6 +1851,22 @@ namespace Infinigame.Tests
         }
 
         [UnityTest]
+        public IEnumerator TitleAndPauseShowTheSameBuildNumber()
+        {
+            yield return Press(new Controls { menu = true });
+            string prefix = $"v{Application.version} · Build ";
+            var label = Object.FindObjectsByType<UnityEngine.UI.Text>()
+                .SingleOrDefault(text => text.text.StartsWith(prefix, System.StringComparison.Ordinal));
+            Assert.IsNotNull(label, "The pause menu should identify the build under test");
+            Assert.IsTrue(int.TryParse(label.text.Substring(prefix.Length), out int number) && number > 0);
+            Assert.Greater(label.GetComponentInParent<CanvasGroup>().alpha, 0);
+            yield return Pick("Quit to title");
+            Assert.IsTrue(game.Title);
+            Assert.Greater(label.GetComponentInParent<CanvasGroup>().alpha, 0);
+            yield return ReworkShot("menu-build-number");
+        }
+
+        [UnityTest]
         public IEnumerator TheTitlePageOffersSaveSlotsThatEachKeepAGameOfTheirOwn()
         {
             Game.Start = 0;
