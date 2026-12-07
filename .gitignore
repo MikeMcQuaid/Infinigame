@@ -25,4 +25,5 @@
 /tmp/
 # the scene the test runner makes for the length of a run
 /Assets/InitTestScene*
+/Assets/Infinigame/Resources/BuildNumber.txt*
 /.claude/worktrees/

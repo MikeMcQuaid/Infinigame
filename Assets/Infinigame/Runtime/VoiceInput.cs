@@ -24,6 +24,14 @@ namespace Infinigame
         }
 #if UNITY_IOS && !UNITY_EDITOR
         const string Library = "__Internal";
+        [DllImport(Library)] static extern void InfinigameAudioPlayback();
+        void OnEnable()
+        {
+            InfinigameAudioPlayback();
+            AudioSettings.OnAudioConfigurationChanged += RestorePlayback;
+        }
+        void OnDisable() => AudioSettings.OnAudioConfigurationChanged -= RestorePlayback;
+        void RestorePlayback(bool deviceChanged) => InfinigameAudioPlayback();
 #else
         const string Library = "InfinigameVoice";
 #endif
@@ -115,6 +123,9 @@ namespace Infinigame
         }
         void OnApplicationFocus(bool focused)
         {
+#if UNITY_IOS && !UNITY_EDITOR
+            if (focused) InfinigameAudioPlayback();
+#endif
 #if (UNITY_STANDALONE_OSX || UNITY_IOS) && !UNITY_EDITOR
             if (!focused && Listening && InfinigameVoiceState() == 2) Stop();
 #else

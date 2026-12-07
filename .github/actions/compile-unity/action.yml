@@ -26,6 +26,12 @@ runs:
         path: Library
         key: unity-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/**') }}-${{ hashFiles('Assets/**', 'ProjectSettings/**', 'STORY.md', 'MISSIONS.md', 'FACTIONS.md', 'COLONIES.md') }}
         restore-keys: unity-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/**') }}-
+    - name: Read the shared game build number
+      id: build
+      shell: bash
+      run: |
+        number=$(script/build-number)
+        echo "number=$number" >> "$GITHUB_OUTPUT"
     - name: Build with Unity
       uses: game-ci/unity-builder@eb1b9fba120c6e62c9fb7a7a81d6c107ce004c45 # v6.0.0
       env:
@@ -35,6 +41,7 @@ runs:
         cliVersion: v0.1.76
         targetPlatform: ${{ inputs.target }}
         buildMethod: ${{ inputs.method }}
+        customParameters: -infinigameBuild ${{ steps.build.outputs.number }}
         buildsPath: Build
         buildName: Infinigame
         versioning: ${{ inputs.version != '' && 'Custom' || 'None' }}

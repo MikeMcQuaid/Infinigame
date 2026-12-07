@@ -331,6 +331,8 @@ namespace Infinigame
                 if (Achievements.Catalogue[i].target > 1)
                     achievementCounts[i] = Label(menuItems[i].transform, new Vector2(1, 0.5f), Vector2.zero, new Vector2(96, 46), 27, TextAnchor.MiddleRight, Dim);
             menuKeys = Label(menuContent, bottom, new Vector2(0f, 64f), new Vector2(1200f, 18f), 12, TextAnchor.LowerCenter, Dim);
+            Label(menuContent, Vector2.zero, new Vector2(24, 18), new Vector2(360, 32), 22, TextAnchor.LowerLeft, Dim,
+                $"v{Application.version} · Build {Resources.Load<TextAsset>("BuildNumber").text}");
 
             foreach (var group in new[] { prompt, banner, card, talk, menu, controls, news, chart, brief, asking, caption, mapBar, weaponCard }) group.alpha = 0f;
             cheatGlyph.transform.SetAsLastSibling();
