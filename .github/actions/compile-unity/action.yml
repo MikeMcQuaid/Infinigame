@@ -7,9 +7,6 @@ inputs:
   method:
     description: Unity build method
     required: true
-  version:
-    description: Release version
-    required: true
   unity-email:
     description: Unity Personal account
     required: true
@@ -26,12 +23,13 @@ runs:
         path: Library
         key: unity-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/**') }}-${{ hashFiles('Assets/**', 'ProjectSettings/**', 'STORY.md', 'MISSIONS.md', 'FACTIONS.md', 'COLONIES.md') }}
         restore-keys: unity-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/**') }}-
-    - name: Read the shared game build number
+    - name: Read the game version and build number
       id: build
       shell: bash
       run: |
-        number=$(script/build-number)
-        echo "number=$number" >> "$GITHUB_OUTPUT"
+        version=$(script/build-number --version)
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "number=${version##*.}" >> "$GITHUB_OUTPUT"
     - name: Build with Unity
       uses: game-ci/unity-builder@eb1b9fba120c6e62c9fb7a7a81d6c107ce004c45 # v6.0.0
       env:
@@ -44,8 +42,8 @@ runs:
         customParameters: -infinigameBuild ${{ steps.build.outputs.number }}
         buildsPath: Build
         buildName: Infinigame
-        versioning: ${{ inputs.version != '' && 'Custom' || 'None' }}
-        version: ${{ inputs.version }}
+        versioning: Custom
+        version: ${{ steps.build.outputs.version }}
     - name: Save the Unity project Library
       if: steps.library.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

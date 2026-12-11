@@ -1,5 +1,4 @@
 using UnityEditor;
-using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -35,10 +34,6 @@ namespace Infinigame.Editor
         };
 
         // Entry point for script/build.
-        static void BuildMac()
-        {
-            var report = BuildPipeline.BuildPlayer(new[] { Scene }, "Build/Infinigame.app", BuildTarget.StandaloneOSX, BuildOptions.None);
-            if (report.summary.result != BuildResult.Succeeded) EditorApplication.Exit(1);
-        }
+        static void BuildMac() => Platforms.Build("Build/Infinigame.app", BuildTarget.StandaloneOSX);
     }
 }

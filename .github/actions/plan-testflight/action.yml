@@ -39,8 +39,7 @@ runs:
         APP_STORE_ISSUER_ID: ${{ inputs.issuer }}
       shell: bash
       run: |
-        RELEASE_VERSION=$(awk '/^  bundleVersion:/ {print $2}' ProjectSettings/ProjectSettings.asset)
-        [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid Unity bundleVersion' >&2; exit 1; }
+        RELEASE_VERSION=$(script/build-number --version)
         export RELEASE_VERSION
         if [[ "$PUBLISH" == true && -f "tmp/$TESTFLIGHT_PLATFORM/testflight-upload.json" ]]; then
           BUILD_NUMBER="$(ruby .github/testflight.rb resume-public)"

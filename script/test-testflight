@@ -56,14 +56,21 @@ abort 'Finish both platform checks and the Mac download before uploading' unless
   ids.index('verify-ios') < ids.index('upload-mac') && ids.index('verify-mac') < ids.index('upload-ios') &&
   ids.index('package') < ids.index('upload-mac')
 abort 'Keep a downloadable Mac build when Apple validation fails' unless by_id.fetch('package').fetch('if').include?('!cancelled()') &&
-  steps.any? { |s| s.dig('with', 'name') == 'Infinigame-macOS' && s.fetch('if').include?("steps.package.outcome == 'success'") }
+  by_id.fetch('download-mac').fetch('if').include?("steps.package.outcome == 'success'")
 windows = jobs.dig('windows', 'steps').select { |s| s['uses'].to_s.start_with?('actions/upload-artifact@') }
-abort 'Only publish merged Windows builds' unless windows.map { |s| s.dig('with', 'name') }.sort == %w[Infinigame-Windows] &&
+abort 'Only publish merged Windows builds' unless windows.size == 1 &&
   windows.all? { |s| s['if'] == "env.PUBLISH_DESKTOP == 'true' && steps.package.outputs.path != ''" }
-abort 'Keep both desktop downloads immutable for 90 days' unless (windows + [by_id.fetch('download-mac')]).all? { |s|
+abort 'Pass both packaged ZIPs through unchanged' unless (windows + [by_id.fetch('download-mac')]).all? { |s|
   s.fetch('if').include?("steps.package.outputs.path != ''") && s.dig('with', 'path') == '${{ steps.package.outputs.path }}' &&
-    s.dig('with', 'retention-days') == 90 && !s.dig('with', 'overwrite')
+    s.dig('with', 'retention-days') == 90 && s.dig('with', 'archive') == false && !s.dig('with', 'overwrite')
 }
+release = jobs.fetch('release')
+abort 'Only the main push release job may write tags and releases' unless release['needs'].sort == %w[apple windows] &&
+  release.fetch('if').include?("github.event_name == 'push' && github.ref == 'refs/heads/main'") &&
+  release.dig('permissions', 'contents') == 'write' && workflow.dig('permissions', 'contents') == 'read'
+download = release.fetch('steps').find { |s| s['uses'].to_s.start_with?('actions/download-artifact@') }
+abort 'Use the original archives from this run' unless download && download.dig('with', 'skip-decompress') == true &&
+  download.dig('with', 'pattern') == 'Infinigame-*.zip' && !download.dig('with', 'run-id')
 abort 'Keep the Mac download before Apple can skip the archive on a retry' unless
   by_id.fetch('upload-mac').fetch('if').include?("steps.download-mac.outcome == 'success' || steps.package.outputs.exists == 'true'")
 abort 'Trusted PRs must sign the Mac download with Developer ID' unless
@@ -107,15 +114,21 @@ plutil -create xml1 "$scratch/Build/iOS/Info.plist"
   git config commit.gpgsign false
   git commit -q --allow-empty -m First
   git commit -q --allow-empty -m Second
+  mkdir -p ProjectSettings
+  echo '  bundleVersion: 0.3.0' > ProjectSettings/ProjectSettings.asset
+  [[ $(script/build-number --version) == 0.3.2 ]]
   script/build-number Build/iOS/Info.plist
   [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Build/iOS/Info.plist)" = 2 ]
   [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Build/iOS/Info.plist)" = 0.1.0 ]
   git checkout -qb feature
   git commit -q --allow-empty -m Feature
   [ "$(script/build-number)" = 2 ]
+  [[ $(script/build-number --version) == 0.3.2 ]]
   git checkout -q --detach main
   git merge -q --no-ff feature -m 'Test pull request'
   [ "$(GITHUB_REF=refs/pull/1/merge script/build-number)" = 2 ]
+  [[ $(GITHUB_REF=refs/pull/1/merge script/build-number --version) == 0.3.2 ]]
+  [[ $(GITHUB_REF=refs/heads/main script/build-number --version) == 0.3.4 ]]
   git checkout -q --detach main^
   [ "$(script/build-number)" = 1 ]
   base=$(git rev-parse HEAD)
@@ -546,9 +559,16 @@ unzip -Z1 "$scratch/Build/Infinigame-macOS.zip" | grep -Fx 'Infinigame/Infinigam
   echo '  bundleVersion: 1.2.3' > ProjectSettings/ProjectSettings.asset
   bash .github/package-desktop macOS > run.log 2>&1 || { cat run.log; exit 1; }
   zip=$(sed -n 's/^path=//p' "$GITHUB_OUTPUT")
+  [[ "$zip" == Build/Infinigame-macOS.zip ]]
   unzip -tqq "$zip" Infinigame/Infinigame.app/Contents/ticket
-  grep -q 'Infinigame-macOS.zip' "$GITHUB_STEP_SUMMARY"
+  grep -Fxq "version=1.2.$(script/build-number)" "$GITHUB_OUTPUT"
+  grep -Fq "/releases/download/1.2.$(script/build-number)/Infinigame-macOS.zip" "$GITHUB_STEP_SUMMARY"
   if grep -q TestFlight "$GITHUB_STEP_SUMMARY"; then exit 1; fi
+  gh() { echo Infinigame-macOS.zip; }
+  export -f gh
+  GITHUB_RUN_ATTEMPT=2 GITHUB_OUTPUT="$scratch/retry-output" bash .github/package-desktop macOS
+  grep -Fxq 'exists=true' retry-output
+  if grep -q '^path=' retry-output; then exit 1; fi
 )
 echo 'TestFlight signing cleanup tests passed'
 

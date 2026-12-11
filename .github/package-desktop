@@ -6,10 +6,10 @@ if [[ "$PUBLISH_DESKTOP" != true ]]; then
   exec script/package "$@"
 fi
 
-name="Infinigame-$1"
-version=$(awk '/^  bundleVersion:/ {print $2}' ProjectSettings/ProjectSettings.asset)
-build=$(script/build-number)
-echo "[$name $version (build $build)](https://nightly.link/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/$name.zip)" >> "$GITHUB_STEP_SUMMARY"
+name="Infinigame-$1.zip"
+version=$(script/build-number --version)
+echo "version=$version" >> "$GITHUB_OUTPUT"
+echo "[$name $version](https://github.com/$GITHUB_REPOSITORY/releases/download/$version/$name)" >> "$GITHUB_STEP_SUMMARY"
 if [[ "$1" == macOS && "${PUBLISH:-false}" == true ]]; then
   echo "Corresponding macOS TestFlight build: $version ($BUILD_NUMBER)." >> "$GITHUB_STEP_SUMMARY"
 fi
@@ -29,6 +29,4 @@ if [[ "$1" == macOS ]]; then
 else
   script/package "$@"
 fi
-path="Build/$name-$version-$build.zip"
-mv "Build/$name.zip" "$path"
-echo "path=$path" >> "$GITHUB_OUTPUT"
+echo "path=Build/$name" >> "$GITHUB_OUTPUT"
