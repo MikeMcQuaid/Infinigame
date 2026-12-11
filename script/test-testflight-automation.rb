@@ -6,7 +6,7 @@ require 'fileutils'
 require 'yaml'
 require 'open3'
 require 'rbconfig'
-require_relative '../.github/testflight'
+require_relative '../.github/app-store-connect'
 
 def assert(condition, message)
   raise message unless condition
@@ -22,7 +22,7 @@ def rejects(message)
   raise "Expected rejection: #{message}"
 end
 
-class TestFlightFixture < TestFlight
+class TestFlightFixture < AppStoreConnect
   NOW = Time.utc(2026, 11, 18, 10, 5)
 
   attr_reader :writes
@@ -114,26 +114,6 @@ def build(id, time, audience = 'INTERNAL_ONLY', **attributes)
                          'buildBetaDetail' => { 'data' => { 'id' => id } } } }
 end
 
-api = TestFlightFixture.new
-assert(api.next_build_number(18) == '18', 'Start TestFlight numbering at the main commit count')
-api.records = [build('previous', now, version: '18')]
-assert(api.next_build_number(23) == '23', 'Commits between uploads advance the build number')
-assert(api.next_build_number(18) == '19', 'A second upload of the same commit needs a fresh number')
-api.records = [build('old-run', now, version: '42.1'), build('newer-run', now, version: '43.1')]
-assert(api.next_build_number(18) == '44', 'A private retry must exceed later uploads')
-api.uploads = [
-  { 'attributes' => { 'platform' => 'IOS', 'cfBundleVersion' => '44.9.99' } },
-  { 'attributes' => { 'platform' => 'MAC_OS', 'cfBundleVersion' => '999' } }
-]
-assert(api.next_build_number(18) == '45', 'Include unfinished iOS uploads but exclude other platforms')
-mac = TestFlightFixture.new('macOS')
-mac.uploads = api.uploads
-assert(mac.next_build_number(18) == '1000', 'Use the native Mac upload history for Mac builds')
-api.records = [build('expired', now, version: '100.2', expired: true)]
-assert(api.next_build_number(18) == '101', 'Compare numerically and never reuse expired build numbers')
-api.records[0]['attributes']['version'] = 'not-a-number'
-rejects('build number') { api.next_build_number(18) }
-
 def artifact(name, time)
   name = name.sub(/\A(testflight-(?:upload|attempt)-[0-9.]+)/, '\1-v1.2.3')
   { 'name' => name, 'created_at' => time.iso8601 }
@@ -146,10 +126,6 @@ def upload(number, time, state = 'PROCESSING', **attributes)
     'state' => { 'state' => state }
   }.merge(attributes.transform_keys(&:to_s)) }
 end
-
-api = TestFlightFixture.new
-api.artifacts = [artifact('testflight-upload-80', now)]
-assert(api.next_build_number(18) == '81', 'Unuploaded intents reserve their build number too')
 
 # Reconciliation can initially reuse processing work that later fails.
 api = TestFlightFixture.new
@@ -190,23 +166,22 @@ rejects('AWAITING_UPLOAD') { api.public_upload_needed? }
 api = TestFlightFixture.new
 api.records = (1..6).map { |n| build("previous-#{n}", now, 'APP_STORE_ELIGIBLE', version: n.to_s) }
 assert(api.public_upload_needed?, 'Existing public builds of this marketing version must allow another push')
-assert(api.next_build_number(4) == '7', 'Later pushes advance even after multiple public uploads on the same day')
 
 FileUtils.mkdir_p('tmp')
 Dir.mktmpdir('testflight-retry.', 'tmp') do |scratch|
   Dir.chdir(scratch) do
     ENV['GITHUB_SHA'] = 'original-commit'
     ENV['GITHUB_RUN_ID'] = '42'
-    TestFlight.record_public
-    assert(TestFlight.resume_public == '42.2', 'Restore the uploaded build number for this run')
+    AppStoreConnect.record_public
+    assert(AppStoreConnect.resume_public == '42.2', 'Restore the uploaded build number for this run')
     ENV['GITHUB_SHA'] = 'another-commit'
-    rejects('does not match') { TestFlight.resume_public }
+    rejects('does not match') { AppStoreConnect.resume_public }
     ENV['GITHUB_SHA'] = 'original-commit'
     ENV['RELEASE_VERSION'] = '1.2.4'
-    rejects('does not match') { TestFlight.resume_public }
+    rejects('does not match') { AppStoreConnect.resume_public }
     ENV['RELEASE_VERSION'] = '1.2.3'
     ENV['GITHUB_RUN_ID'] = '43'
-    rejects('does not match') { TestFlight.resume_public }
+    rejects('does not match') { AppStoreConnect.resume_public }
     ENV['GITHUB_RUN_ID'] = '42'
 
     api = TestFlightFixture.new
@@ -214,7 +189,7 @@ Dir.mktmpdir('testflight-retry.', 'tmp') do |scratch|
     api.processing = [[build('current', now, 'APP_STORE_ELIGIBLE')]] * 2
     rejects('Group assignment failed') { api.distribute }
     previous_writes = api.writes.length
-    ENV['BUILD_NUMBER'] = TestFlight.resume_public
+    ENV['BUILD_NUMBER'] = AppStoreConnect.resume_public
     api.distribute
     assert(api.writes.count { |w| w[1] == '/v1/betaAppReviewSubmissions' } == 1, 'A retry must reuse the accepted review submission')
     assert(api.writes.drop(previous_writes).map { |w| w[1] } == ['/v1/betaGroups/public/relationships/builds'],
@@ -310,12 +285,12 @@ Dir.mktmpdir('api-key-', 'tmp') do |dir|
   body = pkcs8.lines[1...-1].join.delete("\n")
   wrapped = "-----BEGIN PRIVATE KEY-----\n#{body.scan(/.{1,60}/).join("\n")}\n-----END PRIVATE KEY-----\n"
   [pkcs8, wrapped, body, pem, Base64.strict_encode64(pem), pem.gsub("\n") { '\n' }].each do |secret|
-    _, error, status = Open3.capture3({ 'APP_STORE_KEY' => secret }, RbConfig.ruby, '.github/testflight.rb', 'write-key', path)
+    _, error, status = Open3.capture3({ 'APP_STORE_KEY' => secret }, RbConfig.ruby, '.github/app-store-connect.rb', 'write-key', path)
     assert(status.success?, "Could not prepare a signing key for Xcode: #{error}")
     assert(File.read(path) == pkcs8, 'Write canonical 64-column PKCS#8 PEM for Xcode, preserving the key')
   end
   ['invalid-key-fixture', OpenSSL::PKey::RSA.generate(1024).to_pem].each do |bad|
-    output, error, status = Open3.capture3({ 'APP_STORE_KEY' => bad }, RbConfig.ruby, '.github/testflight.rb', 'write-key', path)
+    output, error, status = Open3.capture3({ 'APP_STORE_KEY' => bad }, RbConfig.ruby, '.github/app-store-connect.rb', 'write-key', path)
     assert(!status.success? && error.include?('NOTARIZATION_KEY') && !(output + error).include?(bad), 'Reject invalid secrets without printing them')
   end
 end
@@ -351,7 +326,7 @@ transport.define_singleton_method(:request) do |req|
 end
 Net::HTTP.define_singleton_method(:start) { |*_args, &block| block.call(transport) }
 begin
-  api = TestFlight.new
+  api = AppStoreConnect.new
   assert(api.list('/v1/builds').map { |b| b['id'] } == %w[first second], 'Read every page')
   rejects('HTTP 403') { api.public_group }
   rejects('pagination URL') { api.request('GET', 'https://example.org/steal-token') }
@@ -378,7 +353,7 @@ original_clock = Process.method(:clock_gettime)
     response
   end
   Net::HTTP.define_singleton_method(:start) { |*_args, &block| block.call(transport) }
-  api = TestFlight.allocate
+  api = AppStoreConnect.allocate
   api.instance_variable_set(:@key, key)
   api.instance_variable_set(:@app, { 'id' => 'app' })
   begin
@@ -406,7 +381,7 @@ end
     end
     block.call(transport)
   end
-  api = TestFlight.allocate
+  api = AppStoreConnect.allocate
   api.instance_variable_set(:@key, key)
   begin
     rejects('20 minutes') do
@@ -474,10 +449,11 @@ ensure
   Process.define_singleton_method(:clock_gettime, original_clock)
 end
 
-workflow = YAML.safe_load(File.read('.github/workflows/release.yml'), aliases: true)
+workflow = YAML.safe_load(File.read('.github/workflows/ci.yml'), aliases: true)
+version_steps = workflow.dig('jobs', 'version', 'steps')
 apple_steps = workflow.fetch('jobs').fetch('apple').fetch('steps')
 plan_steps = YAML.load_file('.github/actions/plan-testflight/action.yml').fetch('runs').fetch('steps')
-helper = File.expand_path('../.github/testflight.rb', __dir__)
+helper = File.expand_path('../.github/app-store-connect.rb', __dir__)
 Dir.mktmpdir('testflight-workflow.', 'tmp') do |scratch|
   Dir.chdir(scratch) do
     FileUtils.mkdir_p(%w[bin script ProjectSettings])
@@ -486,7 +462,30 @@ Dir.mktmpdir('testflight-workflow.', 'tmp') do |scratch|
     system('git', '-c', 'user.name=Tester', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false',
            'commit', '-q', '--allow-empty', '-m', 'First') or raise 'Could not create test commit'
     File.write('ProjectSettings/ProjectSettings.asset', "  bundleVersion: 1.2.0\n")
-    File.write('script/testflight', <<~'SH')
+    platforms = { 'iOS' => TestFlightFixture.new, 'macOS' => TestFlightFixture.new('macOS') }
+    history = []
+    allocator = Class.new(AppStoreConnect)
+    allocator.define_singleton_method(:main_artifacts) { history }
+    allocator.define_singleton_method(:new) { |platform| platforms.fetch(platform) }
+    assert(allocator.next_release_number == 1, 'Start at one for a new app')
+    platforms['macOS'].records = [build('mac', now, version: '61')]
+    assert(allocator.next_release_number == 62, 'Use the higher Mac build for all platforms')
+    platforms['iOS'].uploads = [upload('65.7.2', now)]
+    assert(allocator.next_release_number == 66, 'Include pending iOS uploads')
+    platforms['macOS'].records = [build('expired', now, version: '100.2', expired: true)]
+    assert(allocator.next_release_number == 101, 'Keep expired builds and compare numbers numerically')
+    platforms['macOS'].records = [build('invalid', now, version: 'invalid')]
+    rejects('build number') { allocator.next_release_number }
+    platforms['macOS'].records.clear
+    history << { 'name' => 'testflight-macos-upload-69-v0.3.55' }
+    assert(allocator.next_release_number == 70, 'Include reservations made before shared numbering')
+    history << { 'name' => 'release-build-77' }
+    assert(allocator.next_release_number == 78, 'Include reserved desktop builds')
+    system('git', 'tag', '1.2.80') or raise 'Could not tag the previous release'
+    assert(allocator.next_release_number == 81, 'Keep counting past published tags after reservations expire')
+    version, err, status = Open3.capture3({ 'BUILD_NUMBER' => nil }, 'script/build-number', '--version')
+    assert(status.success? && version.chomp == '1.2.80', "Local builds must reproduce the tagged version: #{err}")
+    File.write('script/release-apple', <<~'SH')
       #!/bin/bash
       printf '%s %s\n' "${BUILD_NUMBER}" "$*" >>uploads
       if [[ "$*" == --upload-archive ]]; then
@@ -507,32 +506,33 @@ Dir.mktmpdir('testflight-workflow.', 'tmp') do |scratch|
         *) exit 99 ;;
       esac
     SH
-    FileUtils.chmod(0755, %w[script/testflight bin/ruby])
+    FileUtils.chmod(0755, %w[script/release-apple bin/ruby])
     env = {
       'PATH' => "#{Dir.pwd}/bin:#{ENV.fetch('PATH')}",
       'TEST_RUBY' => RbConfig.ruby, 'TEST_HELPER' => helper,
       'PUBLISH' => 'true', 'TESTFLIGHT_PLATFORM' => 'iOS', 'GITHUB_SHA' => 'original-commit', 'GITHUB_RUN_ID' => '42',
       'GITHUB_OUTPUT' => File.expand_path('outputs'),
-      'RELEASE_VERSION' => '1.2.1', 'BUILD_NUMBER' => '42.2', 'NEXT_NUMBER' => '44'
+      'NEXT_NUMBER' => '44', 'PUBLISH_DESKTOP' => 'false'
     }
     execute = lambda do |id|
       File.write('outputs', '')
-      step = (plan_steps + apple_steps).find { |item| item['id'] == id }
+      step = (version_steps + plan_steps + apple_steps).find { |item| item['id'] == id }
       File.write('workflow-step.sh', step.fetch('run'))
       _out, err, status = Open3.capture3(env, 'bash', '-euo', 'pipefail', 'workflow-step.sh')
       outputs = File.readlines('outputs', chomp: true).map { |line| line.split('=', 2) }.to_h
       [status.success?, outputs, err]
     end
-    env['PUBLISH'] = 'false'
+    success, outputs, err = execute.call('build')
+    assert(success && outputs == { 'number' => '44', 'version' => '1.2.44' }, err)
+    assert(!File.exist?('tmp/release/build-number'), 'PRs only preview the shared release number')
+    env['PUBLISH_DESKTOP'] = 'true'
+    success, outputs, err = execute.call('build')
+    assert(success && outputs['fresh'] == 'true' && File.read('tmp/release/build-number').strip == '44', err)
+    env['BUILD_NUMBER'] = outputs.fetch('number')
+    env['RELEASE_VERSION'] = outputs.fetch('version')
     success, outputs, err = execute.call('prepare')
-    assert(success && outputs['release_version'] == '1.2.1' && outputs['build_number'] == '44', err)
-    assert(!outputs.key?('fresh') && !File.exist?(TestFlight::UPLOAD_RECORD), 'PRs read build history without reserving a release')
-    env['PUBLISH'] = 'true'
-    success, outputs, err = execute.call('prepare')
-    assert(success, err)
-    env['BUILD_NUMBER'] = outputs.fetch('build_number')
-    assert(outputs.fetch('fresh') == 'true', 'Save a new intent before uploading')
-    receipt = File.read(TestFlight::UPLOAD_RECORD)
+    assert(success && outputs['fresh'] == 'true', "Save a new intent before uploading: #{err}")
+    receipt = File.read(AppStoreConnect::UPLOAD_RECORD)
     assert(!File.exist?('accepted'), 'Preparation must not upload to Apple')
     File.write('saved-intent', receipt)
     success, outputs, err = execute.call('plan')
@@ -543,22 +543,27 @@ Dir.mktmpdir('testflight-workflow.', 'tmp') do |scratch|
     assert(File.read('saved-intent') == receipt, 'Failed uploads must already have a durable recovery identity')
 
     # A clean retry restores the pre-upload artefact and reconciles acceptance.
+    FileUtils.cp('tmp/release/build-number', 'reserved-build')
     FileUtils.rm_rf('tmp')
-    FileUtils.mkdir_p(File.dirname(TestFlight::UPLOAD_RECORD))
-    FileUtils.cp('saved-intent', TestFlight::UPLOAD_RECORD)
+    FileUtils.mkdir_p('tmp/release')
+    FileUtils.cp('reserved-build', 'tmp/release/build-number')
+    FileUtils.mkdir_p(File.dirname(AppStoreConnect::UPLOAD_RECORD))
+    FileUtils.cp('saved-intent', AppStoreConnect::UPLOAD_RECORD)
     env['NEXT_NUMBER'] = '46'
+    success, outputs, err = execute.call('build')
+    assert(success && outputs == { 'number' => '44', 'version' => '1.2.44' }, 'A retry must reuse the shared number')
     success, outputs, err = execute.call('prepare')
-    assert(success && outputs.fetch('build_number') == '44', err)
+    assert(success, err)
     assert(!outputs.key?('fresh'), 'A retry must preserve the original intent')
     success, outputs, err = execute.call('plan')
     assert(success && outputs.fetch('needed') == 'false', err)
     assert(File.read('uploads') == uploaded, 'Public retry must not upload another build')
-    assert(File.read(TestFlight::UPLOAD_RECORD) == receipt, 'Preserve the identity across clean retries')
+    assert(File.read(AppStoreConnect::UPLOAD_RECORD) == receipt, 'Preserve the identity across clean retries')
 
     env['TESTFLIGHT_PLATFORM'] = 'macOS'
     success, outputs, err = execute.call('prepare')
-    assert(success && outputs['fresh'] == 'true' && outputs['build_number'] == '46', err)
-    assert(File.read(TestFlight::UPLOAD_RECORD) == receipt, 'Preparing macOS must preserve the iOS reservation')
+    assert(success && outputs['fresh'] == 'true' && JSON.parse(File.read('tmp/macOS/testflight-upload.json')).fetch('BUILD_NUMBER') == '44', err)
+    assert(File.read(AppStoreConnect::UPLOAD_RECORD) == receipt, 'Preparing macOS must preserve the iOS reservation')
     FileUtils.cp('saved-intent', 'tmp/macOS/testflight-upload.json')
     assert(!execute.call('prepare')[0], 'Reject an iOS intent restored under macOS')
     env['TESTFLIGHT_PLATFORM'] = 'iOS'
@@ -571,10 +576,10 @@ Dir.mktmpdir('testflight-workflow.', 'tmp') do |scratch|
     assert(success && outputs.fetch('needed') == 'true', 'Retry an intent only when both Apple endpoints are empty')
     env['PLAN_STATUS'] = '1'
     assert(!execute.call('plan')[0], 'Reconciliation API errors must fail closed')
-    FileUtils.rm_f(TestFlight::UPLOAD_RECORD)
+    FileUtils.rm_f(AppStoreConnect::UPLOAD_RECORD)
     File.write('ProjectSettings/ProjectSettings.asset', "  bundleVersion: invalid\n")
-    assert(!execute.call('prepare')[0], 'Failed preflight must stop preparation')
-    assert(!File.exist?(TestFlight::UPLOAD_RECORD), 'Do not create an intent when preparation fails')
+    assert(!execute.call('build')[0], 'Failed preflight must stop preparation')
+    assert(!File.exist?(AppStoreConnect::UPLOAD_RECORD), 'Do not create an intent when preparation fails')
   end
 end
 # The real GitHub reader must inspect every page and ignore other workflows' identities.
@@ -602,13 +607,13 @@ Dir.mktmpdir('testflight-history.', 'tmp') do |scratch|
   env = { 'PATH' => "#{File.expand_path(scratch)}/bin:#{ENV.fetch('PATH')}",
           'GITHUB_REPOSITORY' => 'test/repo', 'HISTORY_FILE' => File.expand_path("#{scratch}/history.json"),
           'HISTORY_ARGUMENTS' => File.expand_path("#{scratch}/arguments") }
-  command = [RbConfig.ruby, '-r', helper, '-e', 'puts JSON.generate(TestFlight.allocate.public_artifacts)']
+  command = [RbConfig.ruby, '-r', helper, '-e', 'puts JSON.generate(AppStoreConnect.allocate.public_artifacts)']
   out, err, status = Open3.capture3(env, *command)
   assert(status.success?, err)
   assert(JSON.parse(out) == [intent, attempt], 'Read all pages and trust only same-repository main upload records')
   assert(File.read("#{scratch}/arguments").strip == 'api --paginate --slurp repos/test/repo/actions/artifacts?per_page=100',
          'Read quota records across workflow runs, with pagination')
-  command[-1] = "api = TestFlight.allocate; api.instance_variable_set(:@platform, 'MAC_OS'); puts JSON.generate(api.public_artifacts)"
+  command[-1] = "api = AppStoreConnect.allocate; api.instance_variable_set(:@platform, 'MAC_OS'); puts JSON.generate(api.public_artifacts)"
   out, err, status = Open3.capture3(env, *command)
   assert(status.success? && JSON.parse(out) == [mac_intent], "Read only native Mac intents: #{err}")
   _out, err, status = Open3.capture3(env.merge('HISTORY_STATUS' => '1'), *command)

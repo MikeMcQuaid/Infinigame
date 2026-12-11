@@ -2,21 +2,32 @@
 # Print the main build number or release version, or stamp the number into an Apple app's Info.plist.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
-  echo 'Build numbers need the full Git history. Run git fetch --unshallow.' >&2
-  exit 1
-fi
-case "$(git branch --show-current)" in
-  main) number=$(git rev-list --count HEAD) ;;
-  '')
-    # A pull request's test merge has the exact base commit as its first parent.
-    revision=HEAD
-    if [[ "${GITHUB_REF:-}" == refs/pull/*/merge ]]; then revision=HEAD^1; fi
+if [[ -n "${BUILD_NUMBER+x}" ]]; then
+  number=$BUILD_NUMBER
+  [[ "$number" =~ ^[1-9][0-9]*$ ]] || { echo 'Invalid release build number' >&2; exit 1; }
+else
+  if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+    echo 'Build numbers need the full Git history. Run git fetch --unshallow.' >&2
+    exit 1
+  fi
+  revision=HEAD
+  case "$(git branch --show-current)" in
+    main) ;;
+    '')
+      # A pull request's test merge has the exact base commit as its first parent.
+      if [[ "${GITHUB_REF:-}" == refs/pull/*/merge ]]; then revision=HEAD^1; fi
+      ;;
+    *) revision=$(git rev-parse --verify origin/main 2>/dev/null ||
+                  git rev-parse --verify main 2>/dev/null || git rev-parse HEAD) ;;
+  esac
+  tag=$(git describe --tags --first-parent --abbrev=0 --match '[0-9]*.[0-9]*.[0-9]*' "$revision" 2>/dev/null || true)
+  if [[ "$tag" =~ ^[0-9]+\.[0-9]+\.([0-9]+)$ ]]; then
+    ahead=$(git rev-list --count "$tag..$revision")
+    number=$((10#${tag##*.} + ahead))
+  else
     number=$(git rev-list --count "$revision")
-    ;;
-  *) number=$(git rev-list --count origin/main 2>/dev/null ||
-              git rev-list --count main 2>/dev/null || git rev-list --count HEAD) ;;
-esac
+  fi
+fi
 if [[ $# == 0 ]]; then
   echo "$number"
 elif [[ "$1" == --version ]]; then

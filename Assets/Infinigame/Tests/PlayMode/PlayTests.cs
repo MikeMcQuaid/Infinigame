@@ -1851,19 +1851,18 @@ namespace Infinigame.Tests
         }
 
         [UnityTest]
-        public IEnumerator TitleAndPauseShowTheSameBuildNumber()
+        public IEnumerator TitleAndPauseShowTheReleaseVersion()
         {
             yield return Press(new Controls { menu = true });
-            string prefix = $"v{Application.version} · Build ";
             var label = Object.FindObjectsByType<UnityEngine.UI.Text>()
-                .SingleOrDefault(text => text.text.StartsWith(prefix, System.StringComparison.Ordinal));
-            Assert.IsNotNull(label, "The pause menu should identify the build under test");
-            Assert.IsTrue(int.TryParse(label.text.Substring(prefix.Length), out int number) && number > 0);
+                .SingleOrDefault(text => text.text == $"v{Application.version}");
+            Assert.IsNotNull(label, "The pause menu should show the release version on its own");
             Assert.Greater(label.GetComponentInParent<CanvasGroup>().alpha, 0);
             yield return Pick("Quit to title");
             Assert.IsTrue(game.Title);
             Assert.Greater(label.GetComponentInParent<CanvasGroup>().alpha, 0);
-            yield return ReworkShot("menu-build-number");
+            Assert.AreEqual($"v{Application.version}", label.text);
+            yield return ReworkShot("menu-version");
         }
 
         [UnityTest]

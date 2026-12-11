@@ -1,4 +1,4 @@
-# Manage TestFlight distribution without third-party dependencies.
+# App Store Connect access for TestFlight distribution, Game Center and signing.
 require 'base64'
 require 'fileutils'
 require 'json'
@@ -7,7 +7,7 @@ require 'openssl'
 require 'time'
 require 'timeout'
 
-class TestFlight
+class AppStoreConnect
   UPLOAD_RECORD = "tmp/#{ENV.fetch('TESTFLIGHT_PLATFORM', 'iOS')}/testflight-upload.json"
   PUBLIC_ARTIFACT = /\Atestflight-(?:macos-)?(upload|attempt)-([0-9]+(?:\.[0-9]+){0,2})(?:-v([0-9]+\.[0-9]+\.[0-9]+))?(?:-[0-9]+)?\z/
   PLATFORMS = { 'iOS' => 'IOS', 'macOS' => 'MAC_OS' }.freeze
@@ -28,16 +28,21 @@ class TestFlight
     number
   end
 
-  def public_artifacts
+  def self.main_artifacts
     output = IO.popen(['gh', 'api', '--paginate', '--slurp',
                        "repos/#{ENV.fetch('GITHUB_REPOSITORY')}/actions/artifacts?per_page=100"], &:read)
     raise 'Could not read GitHub upload history' unless $?.success?
     JSON.parse(output).flat_map { |page| page.fetch('artifacts') }.select do |artifact|
-      name = artifact.fetch('name')
-      next false unless name.match?(PUBLIC_ARTIFACT) && name.start_with?('testflight-macos-') == (@platform == 'MAC_OS')
       run = artifact['workflow_run']
       next false unless run
       run.fetch('head_branch') == 'main' && run.fetch('head_repository_id') == run.fetch('repository_id')
+    end
+  end
+
+  def public_artifacts
+    AppStoreConnect.main_artifacts.select do |artifact|
+      name = artifact.fetch('name')
+      name.match?(PUBLIC_ARTIFACT) && name.start_with?('testflight-macos-') == (@platform == 'MAC_OS')
     end
   end
 
@@ -58,7 +63,7 @@ class TestFlight
 
   def initialize(platform = ENV.fetch('TESTFLIGHT_PLATFORM', 'iOS'))
     @platform = PLATFORMS.fetch(platform)
-    @key = TestFlight.signing_key
+    @key = AppStoreConnect.signing_key
     apps = list('/v1/apps', 'filter[bundleId]' => 'com.mikemcquaid.Infinigame')
     raise 'Expected one Infinigame App Store Connect record' unless apps.length == 1
     @app = apps.first
@@ -124,15 +129,24 @@ class TestFlight
     end
   end
 
-  def next_build_number(commit_count)
-    versions = builds.map { |build| build.fetch('attributes').fetch('version') }
-    versions.concat(build_uploads.map { |upload| upload.fetch('attributes').fetch('cfBundleVersion') })
-    versions.concat(public_artifacts.map { |artifact| PUBLIC_ARTIFACT.match(artifact.fetch('name'))[2] })
+  def self.next_release_number
+    versions = main_artifacts.map do |artifact|
+      name = artifact.fetch('name')
+      name[/\Arelease-build-([0-9]+)\z/, 1] || name[PUBLIC_ARTIFACT, 2]
+    end.compact
+    tags = IO.popen(%w[git tag --list], &:read)
+    raise 'Could not read release tags' unless $?.success?
+    versions.concat(tags.scan(/^\d+\.\d+\.(\d+)$/).flatten)
+    PLATFORMS.each_key do |platform|
+      app = new(platform)
+      versions.concat(app.builds.map { |build| build.fetch('attributes').fetch('version') })
+      versions.concat(app.build_uploads.map { |upload| upload.fetch('attributes').fetch('cfBundleVersion') })
+    end
     major = versions.map do |version|
       raise "Invalid Apple build number: #{version.inspect}" unless version.match?(/\A[0-9]+(?:\.[0-9]+){0,2}\z/)
       version.split('.').first.to_i
     end.max || 0
-    [commit_count, major + 1].max.to_s
+    major + 1
   end
 
   def public_group
@@ -305,7 +319,7 @@ end
 if $PROGRAM_NAME == __FILE__
   begin
     if ARGV.length == 2 && ARGV.first == 'write-key'
-      key = TestFlight.signing_key
+      key = AppStoreConnect.signing_key
       # CryptoKit expects PKCS#8 PEM with 64-column lines. OpenSSL accepts other encodings.
       File.open(ARGV.last, 'wb', 0600) do |file|
         IO.popen(%w[openssl pkcs8 -topk8 -nocrypt], 'w', out: file) { |input| input.write(key.to_pem) }
@@ -314,17 +328,17 @@ if $PROGRAM_NAME == __FILE__
       exit
     end
     case ARGV
-    when ['check-distribution'] then TestFlight.new.check_distribution
-    when ['next-build-number'] then puts TestFlight.new.next_build_number(Integer(`script/build-number`, 10))
-    when ['record-public'] then TestFlight.record_public
-    when ['resume-public'] then puts TestFlight.resume_public
+    when ['check-distribution'] then AppStoreConnect.new.check_distribution
+    when ['next-build-number'] then puts AppStoreConnect.next_release_number
+    when ['record-public'] then AppStoreConnect.record_public
+    when ['resume-public'] then puts AppStoreConnect.resume_public
     when ['plan-public']
-      api = TestFlight.new
+      api = AppStoreConnect.new
       needed = api.public_upload_needed?
       File.open(ENV.fetch('GITHUB_OUTPUT'), 'a') { |file| file.puts "needed=#{needed}" }
-    when ['public'] then TestFlight.new.distribute
-    when ['retry-distribution'] then TestFlight.new.retry_distribution
-    else raise 'Usage: ruby .github/testflight.rb check-distribution|next-build-number|record-public|resume-public|plan-public|public|retry-distribution'
+    when ['public'] then AppStoreConnect.new.distribute
+    when ['retry-distribution'] then AppStoreConnect.new.retry_distribution
+    else raise 'Usage: ruby .github/app-store-connect.rb check-distribution|next-build-number|record-public|resume-public|plan-public|public|retry-distribution'
     end
   rescue StandardError => error
     warn error.message
