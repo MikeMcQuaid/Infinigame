@@ -481,7 +481,11 @@ helper = File.expand_path('../.github/testflight.rb', __dir__)
 Dir.mktmpdir('testflight-workflow.', 'tmp') do |scratch|
   Dir.chdir(scratch) do
     FileUtils.mkdir_p(%w[bin script ProjectSettings])
-    File.write('ProjectSettings/ProjectSettings.asset', "  bundleVersion: 1.2.3\n")
+    FileUtils.cp(File.join(__dir__, 'build-number'), 'script/')
+    system('git', 'init', '-q', '-b', 'main') or raise 'Could not initialise test repository'
+    system('git', '-c', 'user.name=Tester', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false',
+           'commit', '-q', '--allow-empty', '-m', 'First') or raise 'Could not create test commit'
+    File.write('ProjectSettings/ProjectSettings.asset', "  bundleVersion: 1.2.0\n")
     File.write('script/testflight', <<~'SH')
       #!/bin/bash
       printf '%s %s\n' "${BUILD_NUMBER}" "$*" >>uploads
@@ -509,7 +513,7 @@ Dir.mktmpdir('testflight-workflow.', 'tmp') do |scratch|
       'TEST_RUBY' => RbConfig.ruby, 'TEST_HELPER' => helper,
       'PUBLISH' => 'true', 'TESTFLIGHT_PLATFORM' => 'iOS', 'GITHUB_SHA' => 'original-commit', 'GITHUB_RUN_ID' => '42',
       'GITHUB_OUTPUT' => File.expand_path('outputs'),
-      'RELEASE_VERSION' => '1.2.3', 'BUILD_NUMBER' => '42.2', 'NEXT_NUMBER' => '44'
+      'RELEASE_VERSION' => '1.2.1', 'BUILD_NUMBER' => '42.2', 'NEXT_NUMBER' => '44'
     }
     execute = lambda do |id|
       File.write('outputs', '')
@@ -521,7 +525,7 @@ Dir.mktmpdir('testflight-workflow.', 'tmp') do |scratch|
     end
     env['PUBLISH'] = 'false'
     success, outputs, err = execute.call('prepare')
-    assert(success && outputs['build_number'] == '44', err)
+    assert(success && outputs['release_version'] == '1.2.1' && outputs['build_number'] == '44', err)
     assert(!outputs.key?('fresh') && !File.exist?(TestFlight::UPLOAD_RECORD), 'PRs read build history without reserving a release')
     env['PUBLISH'] = 'true'
     success, outputs, err = execute.call('prepare')

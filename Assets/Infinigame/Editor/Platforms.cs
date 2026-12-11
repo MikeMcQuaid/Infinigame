@@ -29,10 +29,6 @@ namespace Infinigame.Editor
         }
         static void BuildCI(Action build)
         {
-            var args = Environment.GetCommandLineArgs();
-            int version = Array.IndexOf(args, "-buildVersion");
-            if (version >= 0 && version + 1 < args.Length && args[version + 1] != "none")
-                PlayerSettings.bundleVersion = args[version + 1];
             build();
             // GameCI checks its reporter's exact success message after Unity exits.
             Console.WriteLine("Build succeeded!");
@@ -114,10 +110,19 @@ namespace Infinigame.Editor
             try { Build("Build/iOS", BuildTarget.iOS); }
             finally { PlayerSettings.iOS.appleDeveloperTeamID = previousTeam; }
         }
-        static void Build(string path, BuildTarget target)
+        internal static void Build(string path, BuildTarget target)
         {
-            var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions { scenes = new[] { "Assets/Scenes/Main.unity" }, locationPathName = path, target = target, options = target == BuildTarget.iOS ? BuildOptions.StrictMode : BuildOptions.None });
-            if (report.summary.result != BuildResult.Succeeded) throw new InvalidOperationException($"{target} build failed: {report.summary.result}");
+            string original = PlayerSettings.bundleVersion;
+            var args = Environment.GetCommandLineArgs();
+            int version = Array.IndexOf(args, "-buildVersion");
+            try
+            {
+                if (version >= 0 && version + 1 < args.Length && args[version + 1] != "none")
+                    PlayerSettings.bundleVersion = args[version + 1];
+                var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions { scenes = new[] { "Assets/Scenes/Main.unity" }, locationPathName = path, target = target, options = target == BuildTarget.iOS ? BuildOptions.StrictMode : BuildOptions.None });
+                if (report.summary.result != BuildResult.Succeeded) throw new InvalidOperationException($"{target} build failed: {report.summary.result}");
+            }
+            finally { PlayerSettings.bundleVersion = original; }
         }
     }
 }

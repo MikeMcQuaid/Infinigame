@@ -1,5 +1,5 @@
 #!/bin/bash
-# Print the main build number, or stamp it into an Apple app's Info.plist.
+# Print the main build number or release version, or stamp the number into an Apple app's Info.plist.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
@@ -19,6 +19,10 @@ case "$(git branch --show-current)" in
 esac
 if [[ $# == 0 ]]; then
   echo "$number"
+elif [[ "$1" == --version ]]; then
+  version=$(awk '/^  bundleVersion:/ {print $2}' ProjectSettings/ProjectSettings.asset)
+  [[ "$version" =~ ^([0-9]+\.[0-9]+)\.[0-9]+$ ]] || { echo 'Invalid Unity bundleVersion' >&2; exit 1; }
+  echo "${BASH_REMATCH[1]}.$number"
 else
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $number" "$1"
 fi

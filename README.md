@@ -7,10 +7,10 @@ Infinigame is a sci-fi action RPG that mixes first-person shooting, colony build
 ## 🎮 Play the beta
 
 - **iPhone and iPad** · [Join the TestFlight beta](https://testflight.apple.com/join/1GUH8Zjn).
-- **Apple silicon Mac** · [Download the macOS build](https://nightly.link/MikeMcQuaid/Infinigame/workflows/release/main/Infinigame-macOS.zip) or [join TestFlight](https://testflight.apple.com/join/1GUH8Zjn).
-- **Windows, SteamVR and Steam Deck** · Play on a monitor, on a Valve Index or on Deck through Proton. [Download the Windows build](https://nightly.link/MikeMcQuaid/Infinigame/workflows/release/main/Infinigame-Windows.zip)
+- **Apple silicon Mac** · [Download the macOS build](https://github.com/MikeMcQuaid/Infinigame/releases/latest/download/Infinigame-macOS.zip) or [join TestFlight](https://testflight.apple.com/join/1GUH8Zjn).
+- **Windows, SteamVR and Steam Deck** · Play on a monitor, on a Valve Index or on Deck through Proton. [Download the Windows build](https://github.com/MikeMcQuaid/Infinigame/releases/latest/download/Infinigame-Windows.zip)
 
-The desktop links follow the latest successful build on `main`. Open the download and extract the game ZIP inside. [Installation and controls](PLATFORMS.md)
+Extract the downloaded ZIP and keep the `Infinigame` folder together. Earlier builds are available in [GitHub Releases](https://github.com/MikeMcQuaid/Infinigame/releases). [Installation and controls](PLATFORMS.md)
 
 ## 🧭 Take friends on an expedition
 
