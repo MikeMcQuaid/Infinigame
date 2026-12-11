@@ -2,16 +2,14 @@
 set -euo pipefail
 
 if [[ "$PUBLISH_DESKTOP" != true ]]; then
-  if [[ "$1" == macOS ]]; then exec script/testflight --sign-download; fi
+  if [[ "$1" == macOS ]]; then exec script/release-apple --sign-download; fi
   exec script/package "$@"
 fi
 
 name="Infinigame-$1.zip"
-version=$(script/build-number --version)
-echo "version=$version" >> "$GITHUB_OUTPUT"
-echo "[$name $version](https://github.com/$GITHUB_REPOSITORY/releases/download/$version/$name)" >> "$GITHUB_STEP_SUMMARY"
+echo "[$name $RELEASE_VERSION](https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_VERSION/$name)" >> "$GITHUB_STEP_SUMMARY"
 if [[ "$1" == macOS && "${PUBLISH:-false}" == true ]]; then
-  echo "Corresponding macOS TestFlight build: $version ($BUILD_NUMBER)." >> "$GITHUB_STEP_SUMMARY"
+  echo "Corresponding macOS TestFlight build: $RELEASE_VERSION." >> "$GITHUB_STEP_SUMMARY"
 fi
 
 # Keep the original artifact and its download ID when retrying a workflow.
@@ -25,7 +23,7 @@ if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
 fi
 
 if [[ "$1" == macOS ]]; then
-  script/testflight --notarize
+  script/release-apple --notarize
 else
   script/package "$@"
 fi

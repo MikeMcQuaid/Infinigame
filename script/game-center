@@ -1,12 +1,12 @@
 #!/usr/bin/env ruby
 # Prepare the store catalogue, compare it with Apple or register missing achievements.
-require_relative '../.github/testflight'
+require_relative '../.github/app-store-connect'
 require 'csv'
 require 'open3'
 
 Dir.chdir(File.expand_path('..', __dir__))
 
-class GameCenter < TestFlight
+class GameCenter < AppStoreConnect
   def self.validate(rows)
     %i[apple_id steam_id].each do |field|
       ids = rows.map { |row| row.fetch(field) }

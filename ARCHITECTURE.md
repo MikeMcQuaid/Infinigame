@@ -116,15 +116,17 @@ A save slot is one small JSON file (`Game.Save`): the system's seed, the depth, 
 
 ## Tests and tooling
 
-- `script/test` first checks TestFlight distribution, release gating and signing cleanup with `script/test-testflight`, then compiles every assembly with the editor's bundled compiler and runs the EditMode tests on its Mono, with no Unity process and no licence.
+- `script/test` first checks TestFlight distribution, release gating and signing cleanup with `script/test-release`, then compiles every assembly with the editor's bundled compiler and runs the EditMode tests on its Mono, with no Unity process and no licence.
 - `script/test --unity` runs EditMode and PlayMode tests inside Unity. The PlayMode tests load the real scene and drive it through `Controls`, with every road out of the game (models, browser, speech) swapped for a stand-in in set-up. One of them, `CapturesScreenshots`, tours the game and writes pictures to `Logs/Screenshots`, which is how visual work is checked on a machine with no display.
 - `FrameLog.cs` records five-second median windows and gradually adjusts terrain LOD and supported dynamic resolution under sustained load. The log starts again with its headings when it reaches 2 MiB. Device builds keep it in the app cache. It writes frame timing, activity, memory, build and HDR state to `Logs/frames.log` when the game is started by `script/play`. `script/performance` summarises the latest real play session, excluding menus.
 
-## TestFlight distribution
+## Release and distribution
 
-CI and the local player build scripts take their major and minor version from the Unity project and use the shared build number from `script/build-number` as their patch. The same version identifies the desktop downloads and appears on the title and pause menus. Game changes on `main` also publish to TestFlight for iPhone, iPad and native Apple silicon Mac. Each Apple platform uploads one build eligible for internal and external testing. The workflow serialises pushes and saves each platform's release version, upload number, commit and run before signing. Upload numbers start at the commit count and increase beyond Apple's upload history and earlier reservations. A rerun recovers the saved identity and checks whether Apple received it before building again.
+CI takes the major and minor version from Unity and uses one build number as the patch across all platforms. The workflow serialises pushes and reserves the next number across release tags, Apple uploads and earlier reservations. The title and pause menus display that version. Local builds use the last version tag on the main branch plus subsequent commits, or the commit count before the first tag.
 
-The Apple job signs and validates both platform archives on one Mac. A Linux job waits up to 20 minutes per build for processing, assigns the internal group if needed and submits ready builds for external review using **What to Test** from `TESTFLIGHT.md`. A distribution failure fails the push workflow and can be retried on that run. Apple controls when public testers receive a build. [CI.md](CI.md)
+Game changes on `main` also publish to TestFlight for iPhone, iPad and native Apple silicon Mac. Each Apple platform uploads one build eligible for internal and external testing. A rerun reuses the original build number and checks whether Apple received the upload before building again.
+
+The Apple job signs and validates both platform archives on one Mac. The **Distribute** job waits up to 20 minutes per build for processing, assigns the internal group if needed and submits ready builds for external review using **What to Test** from `TESTFLIGHT.md`. A distribution failure fails the push workflow and can be retried on that run. Apple controls when public testers receive a build. [CI.md](CI.md)
 
 ## Where to put things
 
@@ -166,7 +168,7 @@ Machine prefabs share imported meshes, with separate articulated joints driven b
 | `script/editor` | Opens the game in the Unity editor, on the game scene. Press Play. |
 | `script/play` | Plays the game as a standalone app, building it first if the project has changed or the last build has no Burst-compiled code. The game's log goes to `Logs/Player.log` and its frame rate to `Logs/frames.log`. |
 | `script/package macOS` | Packages existing output; also accepts `Windows` or `iOS`. |
-| `script/testflight --dry-run` | Checks signing of an existing iOS export or a native Mac export with `TESTFLIGHT_PLATFORM=macOS`. GitHub Actions distributes internal and public betas when game changes reach `main`. See [CI.md](CI.md). |
+| `script/release-apple --dry-run` | Checks signing of an existing iOS export or a native Mac export with `TESTFLIGHT_PLATFORM=macOS`. CI uses the same script to upload TestFlight builds and notarise the direct Mac download. See [CI.md](CI.md). |
 | `script/bake-assets` | Rebuilds the model, texture and sound libraries. Add `surfaces` to refresh the artwork alone. |
 | `script/build-number` | Prints the shared build number. Add `--version` for the full release version. |
 | `script/build-ios` | Exports `Build/iOS`, then compiles and links the device app with Xcode. Reuses the existing signing team and prints installation steps. |
@@ -176,7 +178,7 @@ Machine prefabs share imported meshes, with separate articulated joints driven b
 | `script/build` | Builds `Build/Infinigame.app` for macOS. Unity's build log goes to `Logs/build.log`. |
 | `script/build-speech [macOS\|Windows\|iOS]` | Builds the offline Festival voice library; ordinary builds call this automatically. |
 | `script/test-speech` | Checks native speech without playing sound and writes `Build/Festival-preview.wav`. |
-| `script/test-testflight` | Checks release gating and signing cleanup without credentials or uploads. |
-| `script/test` | Checks TestFlight automation, compiles every assembly and runs the EditMode tests. Needs no Unity licence. |
+| `script/test-release` | Checks desktop releases, Apple signing and TestFlight distribution without credentials or uploads. |
+| `script/test` | Checks release automation, compiles every assembly and runs the EditMode tests. Needs no Unity licence. |
 | `script/test --unity` | Also runs the EditMode and PlayMode tests inside Unity and saves pictures to `Logs/Screenshots`. |
 | `script/unity` | Runs the pinned editor against this project with any arguments. |

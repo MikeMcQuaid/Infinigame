@@ -16,7 +16,7 @@ mkdir -p Logs
 : > "$build_log"
 echo "Building $build_target. Full log: $PWD/$build_log"
 version=$(script/build-number --version)
-script/unity -batchmode -quit -buildTarget "$build_target" -buildVersion "$version" -infinigameBuild "${version##*.}" -executeMethod "$build_method" -logFile "$build_log" &
+script/unity -batchmode -quit -buildTarget "$build_target" -buildVersion "$version" -executeMethod "$build_method" -logFile "$build_log" &
 build_pid=$!
 trap 'kill "$build_pid" 2>/dev/null || true' INT TERM
 while kill -0 "$build_pid" 2>/dev/null; do
