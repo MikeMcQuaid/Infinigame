@@ -27,6 +27,8 @@ namespace Infinigame
         Task<SolarSystemDescriptor> next;
         Transform hole, impact, fireball, cloud, shockwave, debris, robotTemplate, shipTemplate;
         Transform planetaryShield;
+        readonly List<(Transform mind, float size)> surfaceMinds = new List<(Transform, float)>();
+        float shieldVisibility;
         Material membrane, neuralFolds;
         SolarSystemDescriptor worlds;
         readonly List<Transform> buildings = new List<Transform>();
@@ -156,7 +158,7 @@ namespace Infinigame
                 Vector3 away = (float3)math.normalize(worlds.OrbitalPosition(fall.moon, fall.began) - worlds.OrbitalPosition(fall.world, fall.began));
                 moon.burnAttitude = (quaternion)(Quaternion.FromToRotation(rotation * pole, away) * rotation);
             }
-            if (game.Stage == Campaign.Won && !game.Fall.destroyed)
+            if (game.Fall.ShieldUp(game.Depth, game.Stage))
             {
                 var target = game.System.Bodies[game.Fall.world];
                 if (planetaryShield == null || planetaryShield.parent != target.transform)
@@ -164,6 +166,8 @@ namespace Infinigame
                     if (planetaryShield != null) Destroy(planetaryShield.gameObject);
                     planetaryShield = new GameObject("Planetary shield").transform;
                     planetaryShield.SetParent(target.transform, false);
+                    surfaceMinds.Clear();
+                    shieldVisibility = -1;
                     var body = target.Descriptor;
                     float radius = Moonfall.ShieldRadius(body);
                     if (membrane == null) membrane = new Material(Resources.Load<Shader>("Shield")) { renderQueue = 3050 };
@@ -184,6 +188,7 @@ namespace Infinigame
                             up * body.GroundRadius(up), Vector3.one * size, false);
                         mind.transform.localRotation = Quaternion.FromToRotation(Vector3.up, up) * Quaternion.AngleAxis(angle * Mathf.Rad2Deg, Vector3.up);
                         mind.GetComponent<MeshRenderer>().sharedMaterials = skin;
+                        surfaceMinds.Add((mind.transform, size));
                     }
                 }
             }
@@ -421,10 +426,14 @@ namespace Infinigame
             game.Presence.Step(dt);
             for (int i = 0; i < game.System.Descriptor.bodies.Length; i++)
             {
-                for (int region = 0; region < (i == SolarSystemDescriptor.Home ? 3 : 1); region++) War.Step(State(i, region), dt, game.Pressure);
+                // Small moons join the simulation when first encountered.
+                if (game.System.Descriptor.bodies[i].minorMoon) continue;
+                if (i == SolarSystemDescriptor.Home)
+                    for (int region = 0; region < 3; region++) State(i, region);
                 var front = State(i);
                 game.System.Descriptor.bodies[i].blight = game.System.Descriptor.bodies[i].SeaRadius > 0 ? math.saturate(front.aliens / 600) : 0;
             }
+            foreach (var front in game.Presence.fronts) War.Step(front, dt, game.Pressure);
             // Only player-established factories send support. Recipients never relay it further.
             if ((transfer += dt) > 30)
             {
@@ -505,7 +514,9 @@ namespace Infinigame
                 float3 above = math.normalizesafe(math.cross(direction, new float3(1, 0, 0)), new float3(0, 1, 0));
                 // Watch the engines ignite from astern, then draw alongside to see both sides of the impact.
                 float alongside = math.smoothstep(0.28f, 0.8f, (float)game.Fall.BurnFraction(game.System.Clock));
-                game.Player.ship.position = moon - direction * (radius * math.lerp(4.5f, 1.1f, alongside) + 180)
+                var target = game.System.Descriptor.bodies[game.Fall.world];
+                float clearance = math.lerp(180, math.max(180, Moonfall.ShieldRadius(target) - target.radius), alongside);
+                game.Player.ship.position = moon - direction * (radius * math.lerp(4.5f, 1.1f, alongside) + clearance)
                     + math.cross(above, direction) * (radius * math.lerp(1.35f, 4.3f, alongside) + 60) + above * (radius * 0.5f + 30);
                 float ignition = math.saturate((float)(game.System.Clock - game.Fall.began - Moonfall.Assembly) / Moonfall.Ignition);
                 for (int i = 0; i < plumes.Count; i++)
@@ -516,8 +527,9 @@ namespace Infinigame
                     plume.localPosition = Vector3.up * (8.8f + 10 * ignition);
                 }
                 game.Player.ship.velocity = (game.System.ToReference(game.Fall.moon, 0.1) - moon) * 10;
-                float3 sightline = moon - direction * radius - game.Player.ship.position;
-                game.Player.ship.rotation = quaternion.LookRotationSafe(math.normalizesafe(math.lerp(math.normalizesafe(sightline), math.normalizesafe(planet - game.Player.ship.position), 0.52f * alongside)), above);
+                float3 toMoon = math.normalizesafe(moon - game.Player.ship.position);
+                float3 toPlanet = math.normalizesafe(planet - game.Player.ship.position);
+                game.Player.ship.rotation = quaternion.LookRotationSafe(math.lerp(toMoon, toPlanet, 0.64f * alongside), above);
                 game.Player.ship.landed = false;
             }
         }
@@ -995,6 +1007,19 @@ namespace Infinigame
         }
         void LateUpdate()
         {
+            if (planetaryShield != null)
+            {
+                // Reveal the minds and membrane together, reaching full size at Triton's orbit.
+                float distance = Vector3.Distance(Camera.main.transform.position, planetaryShield.position);
+                float visibility = game.Depth == 1 ? 1 - math.smoothstep(4.5f, 9f, distance / worlds.bodies[game.Fall.world].radius) : 1;
+                if (shieldVisibility != visibility)
+                {
+                    shieldVisibility = visibility;
+                    planetaryShield.gameObject.SetActive(visibility > 0);
+                    membrane.SetFloat("_Visibility", visibility);
+                    foreach (var (mind, size) in surfaceMinds) mind.localScale = Vector3.one * (size * visibility);
+                }
+            }
             if (!Collapsing) return;
             var system = game.System;
             float3 centre = system.ToReference(game.Fall.world) - system.Anchor;
@@ -1058,7 +1083,8 @@ namespace Infinigame
             for (int i = 0; i < system.Bodies.Length; i++)
             {
                 var body = system.Bodies[i];
-                if (i == game.Fall.moon || i == game.Fall.world)
+                // At zero scale every camera would appear to be at the centre of every moon.
+                if (collapse >= Moonfall.Consumption || i == game.Fall.moon || i == game.Fall.world)
                 {
                     body.gameObject.SetActive(i == game.Fall.world && collapse < 0.75f);
                     continue;

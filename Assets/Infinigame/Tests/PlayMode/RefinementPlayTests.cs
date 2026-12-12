@@ -357,6 +357,7 @@ namespace Infinigame.Tests
                 Assert.AreEqual(1, rendered.Count(line => line == greeting));
                 reply.SetResult(true);
                 Assert.Less(math.distance(robot, game.Hermit.Position), 0.01f, "Speaking must not move the robot");
+                yield return Seconds(1.5f); // Let the terrain mesh catch up with the opened crater.
                 yield return ReworkShot("recovery-at-the-exit");
             }
             finally { reply.TrySetResult(true); }

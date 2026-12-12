@@ -27,6 +27,7 @@ Shader "Infinigame/Gas"
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Noise.hlsl"
+            #include "Cel.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _Colour;
@@ -74,6 +75,7 @@ Shader "Infinigame/Gas"
                 float wide = sin((direction.y * 7.0 + curl * 1.3) * 3.14159);
                 float fine = sin((direction.y * 23.0 + curl * 4.0) * 3.14159);
                 float tone = 0.5 + 0.5 * (0.65 * wide + 0.35 * fine);
+                tone = lerp(tone, CelLight(tone), 0.55);
                 // pale zones and darker, redder belts
                 half3 albedo = lerp(_Colour.rgb, lerp(_Colour.rgb * half3(0.6, 0.47, 0.42), lerp(_Colour.rgb, 1.0, 0.45), tone), 0.2 + 0.8 * _Banding);
 
@@ -89,7 +91,8 @@ Shader "Infinigame/Gas"
                 float facing = dot(normalWS, SunDirection());
                 // the deep air scatters light round the terminator and dims the limb
                 float limb = pow(saturate(dot(normalWS, normalize(_WorldSpaceCameraPos - input.positionWS))), 0.4);
-                half3 colour = albedo * (_SunLight.rgb * (0.55 * smoothstep(-0.15, 0.9, facing) * limb + 0.055) + SecondStarlight(normalWS) * 0.55 * limb);
+                float day = smoothstep(-0.15, 0.9, facing);
+                half3 colour = albedo * (_SunLight.rgb * (0.55 * lerp(day, CelLight(day), 0.7) * limb + 0.055) + SecondStarlight(normalWS) * 0.55 * limb);
                 if (_Haze > 0) colour = lerp(colour, MixFog(colour, InitializeInputDataFog(float4(input.positionWS, 1.0), input.fogFactor)), _Haze);
                 return half4(Veil(colour, input.positionWS, _Sky, _AirRadius), 1.0);
             }

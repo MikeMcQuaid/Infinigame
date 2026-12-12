@@ -73,6 +73,7 @@ namespace Infinigame.Core
     [Serializable]
     public class Moonfall
     {
+        public bool ShieldUp(int depth, int stage) => !destroyed && (depth == 1 || stage == Campaign.Won);
         public static float ShieldRadius(BodyDescriptor planet) => planet.radius * 1.16f + planet.terrain.MaxHeight;
 
         public const float Assembly = 1, Ignition = 1, Transit = 10, Consumption = 10, Infall = 3, WhiteHole = 4;

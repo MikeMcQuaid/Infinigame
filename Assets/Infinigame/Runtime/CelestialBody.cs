@@ -50,6 +50,11 @@ namespace Infinigame
             Descriptor = descriptor;
             name = descriptor.name;
             isReady = id => patches.TryGetValue(id, out var patch) && patch.ready;
+            if (!descriptor.minorMoon) BuildSurface(descriptor);
+        }
+
+        void BuildSurface(BodyDescriptor descriptor)
+        {
             float radius = descriptor.radius;
             GameObject Shell(string part, float size, Material material) =>
                 Shapes.Part(transform, part, Shapes.Sphere(radius * size, 24), material, Vector3.zero, Vector3.one, false);
@@ -153,6 +158,16 @@ namespace Infinigame
 
         void Update()
         {
+            if (Descriptor.minorMoon)
+            {
+                float range = LodSettings.Current.Range(2 * Descriptor.radius) * (patches.Count > 0 ? QuadtreeLod.Linger : 1);
+                if (!IsReference && !Descriptor.burnAttitude.HasValue && transform.InverseTransformPoint(Camera.main.transform.position).sqrMagnitude > range * range)
+                {
+                    if (patches.Count > 0) Clear();
+                    return;
+                }
+                if (terrain == null) BuildSurface(Descriptor);
+            }
             if (terrain == null) return;
             if (Descriptor.kind == BodyKind.Gas)
             {

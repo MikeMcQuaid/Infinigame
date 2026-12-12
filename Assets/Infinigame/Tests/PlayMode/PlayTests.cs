@@ -171,7 +171,7 @@ namespace Infinigame.Tests
             Assert.AreEqual(0f, Altitude, 0.05f);
             Assert.Greater(Solar.Bodies[Home].PatchCount, 20);
             Assert.Less(Vector3.Distance(Camera.main.transform.position, Player.walker.position), 3f);
-            Assert.AreEqual(31, Solar.Bodies.Length, "a star, eight planets, twenty-one moons and the citadel");
+            Assert.AreEqual(466, Solar.Bodies.Length, "a star, eight planets, 456 moons and the citadel");
         }
 
         [UnityTest]
@@ -335,6 +335,22 @@ namespace Infinigame.Tests
             yield return Seconds(2f);
             Assert.AreEqual(Moon, Solar.Reference);
             Assert.Greater(Solar.Bodies[Moon].PatchCount, 6);
+        }
+
+        [UnityTest]
+        public IEnumerator SmallMoonsStreamTerrainOnApproach()
+        {
+            int moon = System.Array.FindIndex(Solar.Descriptor.bodies, body => body.name == "Nereid");
+            Assert.IsFalse(Solar.Charted(moon));
+            Assert.AreEqual(0, Solar.Bodies[moon].PatchCount);
+            // Freeze the orbits so the small moon cannot move past the ship during the jump.
+            yield return Press(new Controls { menu = true });
+            yield return HoverOver(moon, 12f);
+            Assert.AreEqual(moon, Solar.Reference);
+            Assert.IsTrue(Solar.Charted(moon));
+            Assert.GreaterOrEqual(Solar.Bodies[moon].PatchCount, 6);
+            yield return HoverOver(Home, 200f);
+            Assert.AreEqual(0, Solar.Bodies[moon].PatchCount);
         }
 
         [UnityTest]

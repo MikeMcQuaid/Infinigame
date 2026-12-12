@@ -246,7 +246,8 @@ Shader "Infinigame/Foliage"
             half4 Fragment(Varyings input) : SV_Target
             {
                 Cut(input.uv);
-                return half4(normalize(input.normalWS), 0.0);
+                // Negative alpha marks fine cutouts for lighter ink in the cel pass.
+                return half4(normalize(input.normalWS), -1.0);
             }
             ENDHLSL
         }

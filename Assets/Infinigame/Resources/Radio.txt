@@ -70,7 +70,7 @@
 9	collapse	The shield broke. The buried mind is folding in on itself. Everything we built is falling towards it. Stay with me.
 9	creator	I helped make you to break the Presence. Its oldest mind grew under a planet. The citadel was how it spoke to the others.
 9	factoryMoon	The impact collapses the buried mind into a black hole that consumes this system.
-9	finalEngines	Look at {world}. Those are minds across its surface. Together they shield one buried too deep for our guns. Land anywhere on any moon and build engines. A moon can break through. When that buried mind collapses, it will take this system with it.
+9	finalEngines	Look at {world}. See the minds beneath that violet shield? Together they protect one buried too deep for our guns. Land anywhere on any moon and build engines. A moon can break through. When that buried mind collapses, it will take this system with it.
 9	finalFall	The mind has collapsed. Stay with me while the system falls into it.
 9	ignition	Watch the engines on {moon}. Our ship will follow. See the violet shell ahead? That is the shield around {world}.
 4	upgradeForDelivery	Open Build at this off-world factory to add a shipyard and release your equipment.

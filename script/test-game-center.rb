@@ -148,9 +148,10 @@ begin
 rescue RuntimeError => error
   raise unless error.message.include?('wording differs')
 end
+uncropped = entry.merge(image: 'ArtSource/Achievements/daylight.jpg')
 begin
-  apple.register([entry.merge(image: 'docs/buried.jpg')], apply: false)
-  abort 'Checking must compare Apple’s artwork metadata'
+  apple.register([uncropped], apply: false)
+  abort 'Checking must detect a change in artwork size even when the name matches'
 rescue RuntimeError => error
   raise unless error.message.include?('artwork name or size differs')
 end
@@ -169,7 +170,7 @@ rescue RuntimeError => error
   raise unless error.message.include?('Duplicate apple_id')
 end
 begin
-  GameCenter.validate([entry.merge(image: 'docs/buried.jpg')])
+  GameCenter.validate([uncropped])
   abort 'Uncropped artwork should fail'
 rescue RuntimeError => error
   raise unless error.message.include?('1024')

@@ -10,6 +10,48 @@ namespace Infinigame.Tests
 {
     public class EncounterRenderTests
     {
+        [TestCase(0), TestCase(2)]
+        public void CelLightingStepsAcrossASmoothShellAndInksItsLimb(int tier)
+        {
+            int quality = QualitySettings.GetQualityLevel();
+            var camera = new GameObject("Cel lighting check").AddComponent<Camera>();
+            var sun = new GameObject("Side light").AddComponent<Light>();
+            var mesh = Shapes.Sphere(1, 48);
+            var skin = new Material(Resources.Load<Shader>("DiffuseShell")) { color = Color.gray };
+            var shell = Shapes.Part(null, "Smooth shell", mesh, skin, Vector3.forward * 4, Vector3.one, false);
+            var screen = new RenderTexture(256, 256, 24);
+            var photo = new Texture2D(256, 256, TextureFormat.RGB24, false);
+            var active = RenderTexture.active;
+            try
+            {
+                QualitySettings.SetQualityLevel(tier);
+                shell.layer = 30;
+                sun.type = LightType.Directional;
+                sun.transform.rotation = Quaternion.LookRotation(Vector3.left);
+                sun.cullingMask = camera.cullingMask = 1 << 30;
+                camera.orthographic = true;
+                camera.orthographicSize = 4f / 3;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = Color.gray;
+                camera.targetTexture = screen;
+                camera.Render();
+                RenderTexture.active = screen;
+                photo.ReadPixels(new Rect(0, 0, 256, 256), 0, 0);
+                // Side lighting gives a linear ramp from the centre to the sunlit limb.
+                float Red(int x) => photo.GetPixel(128 + x, 128).r;
+                Assert.GreaterOrEqual(Enumerable.Range(6, 80).Count(x => Red(x + 3) - Red(x) > 0.04f), 4,
+                    "There should be distinct changes of tone inside the lit face");
+                Assert.Less(Enumerable.Range(94, 4).Min(Red), Red(86) * 0.65f, "A dark contour separates the shell from the sky");
+            }
+            finally
+            {
+                camera.targetTexture = null;
+                RenderTexture.active = active;
+                QualitySettings.SetQualityLevel(quality);
+                foreach (var obj in new Object[] { camera.gameObject, sun.gameObject, shell, skin, mesh, screen, photo }) Object.DestroyImmediate(obj);
+            }
+        }
+
 #if UNITY_EDITOR
         [TestCase(1f)]
         [TestCase(0.55f)]

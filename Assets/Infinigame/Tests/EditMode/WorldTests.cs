@@ -83,12 +83,12 @@ namespace Infinigame.Tests
                 var system = SolarSystemDescriptor.Generate(seed);
                 var names = system.bodies.Select(body => body.name).ToArray();
                 CollectionAssert.AllItemsAreUnique(names);
-                foreach (string name in names) Assert.That(name.Length, Is.InRange(2, 12));
+                foreach (string name in names) Assert.That(name.Length, Is.InRange(2, 13)); // Philophrosyne
                 // the worlds are named for the ones they are copies of, and only the raiders' base has a name of its own
                 Assert.AreEqual("Sol", names[0]);
                 CollectionAssert.AreEqual(new[] { "Mercury", "Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune" }, system.Planets.Select(planet => names[planet]));
                 Assert.AreEqual("Luna", names[SolarSystemDescriptor.Moon]);
-                CollectionAssert.IsSubsetOf(new[] { "Phobos", "Io", "Europa", "Titan", "Miranda", "Triton" }, names);
+                CollectionAssert.IsSubsetOf(new[] { "Phobos", "Io", "Europa", "Titan", "Miranda", "Triton", "Amalthea", "Phoebe", "Puck", "Nereid", "S/2021 N1" }, names);
             }
         }
 

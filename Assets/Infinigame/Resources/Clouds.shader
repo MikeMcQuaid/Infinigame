@@ -25,6 +25,7 @@ Shader "Infinigame/Clouds"
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Noise.hlsl"
+            #include "Cel.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _Tint;
@@ -92,6 +93,7 @@ Shader "Infinigame/Clouds"
                 storm *= _Stormy;
                 float clear = _Cover - 0.4 * storm;
                 float cover = smoothstep(clear, clear + 0.16, density);
+                cover = lerp(cover, CelLight(cover), 0.6);
 
                 float3 normalWS = TransformObjectToWorldNormal(direction);
                 float3 sun = SunDirection();
@@ -104,7 +106,8 @@ Shader "Infinigame/Clouds"
                 if (_Fine > 0.5) sunward = Cloud(normalize(direction + TransformWorldToObjectDir(sun - normalWS * facing, false) * 0.025), 3).y - here.y;
                 // low sun reddens the cloud it reaches; the night side only catches the ambient light
                 half3 sunlight = _SunLight.rgb * lerp(half3(1.0, 0.45, 0.2), 1.0, smoothstep(0.0, 0.35, facing)) * saturate(facing * 2.5 + 0.3);
-                half3 colour = (sunlight * (1.0 - clamp(sunward * 7.0, -0.25, 0.55)) + SampleSH(normalWS)) * _Tint.rgb
+                float shade = saturate(0.31 + sunward * 8.75);
+                half3 colour = (sunlight * (1.25 - 0.8 * lerp(shade, CelLight(shade), 0.6)) + SampleSH(normalWS)) * _Tint.rgb
                     * lerp(1.0, 0.6, smoothstep(clear + 0.1, clear + 0.4, density)) * lerp(1.0, 0.5, storm);
                 colour = MixFog(colour, InitializeInputDataFog(float4(input.positionWS, 1.0), input.fogFactor));
                 // fade out close to the camera so flying through is a soft whiteout, not a wall

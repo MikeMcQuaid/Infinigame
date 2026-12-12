@@ -1,6 +1,6 @@
 # Architecture
 
-Infinigame is a Unity 6.6 (URP) project in which almost nothing is authored in the editor. There is one scene holding one object, `Game`. A worker charts the seeded system and its landing sites. A loading coroutine builds the Unity objects one world per frame and refreshes the visible progress caption at most twice a second. Gameplay components stay disabled until `Game.Ready`. The runtime builds seeded worlds and lays out the interface. It loads finished meshes, textures and audio from Resources. This file says how the pieces fit. `README.md` says what the game is and how to play it, `AGENTS.md` says how to work on it, and `IDEAS.md` holds what may be built later, with notes on where each idea would fit.
+Infinigame is a Unity 6.6 (URP) project in which almost nothing is authored in the editor. There is one scene holding one object, `Game`. A worker charts the seeded system and its landing sites. A loading coroutine builds one major body or a batch of small moons per frame and refreshes the visible progress caption at most twice a second. Gameplay components stay disabled until `Game.Ready`. The runtime builds seeded worlds and lays out the interface. It loads finished meshes, textures and audio from Resources. This file says how the pieces fit. `README.md` says what the game is and how to play it, `AGENTS.md` says how to work on it, and `IDEAS.md` holds what may be built later, with notes on where each idea would fit.
 
 ## The two halves
 
@@ -16,7 +16,8 @@ The rule that keeps this useful: a question the game has to answer ("where is th
 
 ## Worlds
 
-- `SolarSystemDescriptor.Generate(seed)` makes the whole system from one seed: a star, eight planets, their moons, the asteroid belt and the Presence citadel, as an array of `BodyDescriptor`. Sizes are to scale with each other, distances and periods are not. Names are the real ones.
+- `SolarSystemDescriptor.Generate(seed)` makes the star, eight planets, 456 moons, asteroid belt and Presence citadel. The moon counts, names and provisional designations follow [JPL’s satellite catalogue](https://ssd.jpl.nasa.gov/sats/discovery.html) as of December 2026. Small moons use gameplay sizes and orbits. Append new moons after existing bodies to preserve save indices. Their terrain streams in on approach.
+- The outermost planet is reserved for the shield and its minds. They protect Neptune from the start, coming into view on approach and reaching full visibility at Triton’s orbit. In later systems the shield appears when the citadel falls. The player can launch any moon at it.
 - A body's ground is a height function, `BodyDescriptor.GroundRadius(direction)`, built on `TerrainNoise`. There are no terrain colliders. Walking, flight, landing, bolts, meshes and tests all read the same function, so there is nothing to fall through or stream in. Volcanoes (`BodyDescriptor.volcanoes`) are cones the function raises. Everything that changes the ground afterwards is a `Blast` the function reads: craters from `Dig`, which char, melt or turn to lava by what the ground was made of (`Blasted`), and the level pads that `Level` leaves for a ship to land on. `Terrain.shader` colours each kind and lets molten rock cool by the clock.
 - Orbits and spin are on rails: `Orbit.Position(time)` and `BodyDescriptor.Rotation(time)` are pure functions of the system clock, in double precision.
 
@@ -27,6 +28,8 @@ The scene is always the frame of the body the player is nearest (`SolarSystem.Re
 ### Drawing a world
 
 `CelestialBody` draws one body as a cube-sphere quadtree (`CubeSphere`, `QuadtreeLod`). Patches are meshed off the main thread by `PatchMeshJob` (Burst) from the height function and shaded by `Resources/Terrain.shader` with imported material maps loaded by `Textures.cs`. `Scatter` places plants and rocks, `Creatures` and `Wildlife` the animals, `RingField` and `Rings` the rocks of rings and the belt, `Rainfall` and `Weather` the storms. Sea, air, cloud, giants, aurora and stars are shaders in `Resources`. Place skybox vertices at the far depth in both eyes. Draw the opaque gas-giant faces after the starfield and before the rings so the discs remain visible at orbital distances.
+
+Both URP renderers run `Cel.shader` before transparencies. It uses scene normals to step the sunlight and draws ink at silhouettes and creases using depth and normals. The ink fades with distance. Terrain seen from orbit, gas giants, clouds and water use the same four tones from `Cel.hlsl` in their own shaders. This keeps each planet’s phase tied to its sun and leaves the visor and shield clear.
 
 Detail tiers are Unity quality levels (Mobile, VR, PC), with per-platform defaults in Project Settings > Quality and budgets in `LodSettings.cs`. Every level-of-detail system decides what to draw by how big a thing looks on screen, and lets it linger past that before letting go, which is how the rule against flicker in `AGENTS.md` is kept.
 

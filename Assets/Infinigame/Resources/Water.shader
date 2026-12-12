@@ -31,6 +31,7 @@ Shader "Infinigame/Water"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             #include "Noise.hlsl"
+            #include "Cel.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _Shallow;
@@ -137,9 +138,11 @@ Shader "Infinigame/Water"
 
                 Light sun = GetMainLight();
                 float daylight = saturate(dot(upWS, sun.direction) * 4.0 + 0.2);
-                half3 light = sun.color * saturate(dot(upWS, sun.direction)) + SampleSH(upWS);
+                float facing = saturate(dot(upWS, sun.direction));
+                half3 light = sun.color * lerp(facing, CelLight(facing), 0.65) + SampleSH(upWS);
                 // clear where it laps the sand, then green, then blue as the red and the green are soaked up in turn
-                half3 body = lerp(_Shallow.rgb, _Deep.rgb, 1.0 - exp(-deep * 0.1)) * light;
+                float blue = 1.0 - exp(-deep * 0.1);
+                half3 body = lerp(_Shallow.rgb, _Deep.rgb, lerp(blue, CelLight(blue), 0.65)) * light;
                 float fresnel = 0.02 + 0.98 * pow(1.0 - saturate(dot(normalWS, viewWS)), 5.0);
                 // the sky it mirrors is deep overhead and pale at the horizon, which is the haze's own colour
                 half3 mirrored = _Sky.rgb * daylight;
