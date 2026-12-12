@@ -56,7 +56,8 @@ namespace Infinigame
             foreach (var mission in Campaign.Missions.Skip(Math.Min(stage, Campaign.Citadel)).Take(2))
             { rows.Add(mission.brief); rows.Add(mission.task); }
             rows.AddRange(unlock.Where(item => item.Value < stage).Select(item => item.Key));
-            foreach (var world in game.System.Descriptor.bodies) rows.Add(Scan.Describe(world));
+            foreach (var world in game.System.Descriptor.bodies)
+                if (!world.minorMoon) rows.Add(Scan.Describe(world));
             rows = rows.Distinct().ToList();
             rows.RemoveAll(variants.ContainsKey);
             string context = "You write for this expedition in UK English. Write a fresh, brief version of every supplied line in the same voice. Vary phrasing even in the opening dialogue. Preserve every fact, instruction, number and {placeholder}. Keep objectives short. Return only a JSON object with a lines array of strings in order. Use this lore without revealing anything beyond each source line. Expedition " + seed + ". " + Narrative.Context(stage, game.Fall.destroyed);

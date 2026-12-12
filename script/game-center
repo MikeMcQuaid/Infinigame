@@ -126,16 +126,16 @@ class GameCenter < AppStoreConnect
 end
 
 def GameCenter.catalogue
-  art = %w[buried mind-burrow colony factory-war orbital-recovery outpost scout citadel moon-engines singularity
-           index-wrist breacher mushroom wildlife workshop suit raiders cockpit level-up giant lava third-person]
   catalogue = File.readlines('Assets/Infinigame/Core/Achievements.cs').map do |line|
     JSON.parse("[#{Regexp.last_match(1)}]") if line =~ /^\s*\(("[^"]+", ".*", \d+, (?:true|false))\),$/
   end.compact
-  abort 'Expected artwork for every achievement' unless art.length == catalogue.length && catalogue.length == 22
+  abort 'Expected 22 achievements' unless catalogue.length == 22
   output = 'Build/Achievements'
   FileUtils.mkdir_p(output)
-  rows = catalogue.zip(art).map do |(key, title, description, target, hidden), picture|
-    source = Dir["docs/#{picture}.{jpg,png}"].fetch(0)
+  rows = catalogue.map do |key, title, description, target, hidden|
+    sources = Dir["ArtSource/Achievements/#{key}.{jpg,png}"]
+    abort "Expected one artwork source for #{key}" unless sources.one?
+    source = sources.first
     image = "#{output}/#{key}.jpg"
     sizes, status = Open3.capture2('sips', '-g', 'pixelWidth', '-g', 'pixelHeight', source)
     abort "Cannot read #{source}" unless status.success?

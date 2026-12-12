@@ -111,6 +111,22 @@ namespace Infinigame.Tests
                 Assert.IsTrue(Campaign.Has(kit, weapon.needs), weapon.name);
             Assert.IsFalse(Campaign.Has(kit, Gear.Ship));
         }
+        [TestCase(false)] [TestCase(true)] public void ShieldWorldHasNoEarlierMission(bool beyond)
+        {
+            var system = beyond ? SolarSystemDescriptor.Beyond(2) : SolarSystemDescriptor.Generate(1);
+            int target = system.Planet(Campaign.FinalMoon(system));
+            CollectionAssert.DoesNotContain(Enumerable.Range(0, Campaign.Won).Select(stage => Campaign.World(system, stage)), target);
+            if (!beyond) Assert.AreEqual("Neptune", system.bodies[target].name);
+        }
+        [Test] public void NeptuneIsShieldedFromTheOutsetUntilImpact()
+        {
+            var fall = new Moonfall();
+            Assert.IsTrue(fall.ShieldUp(1, Campaign.Buried));
+            Assert.IsFalse(fall.ShieldUp(2, Campaign.Buried));
+            Assert.IsTrue(fall.ShieldUp(2, Campaign.Won));
+            fall.destroyed = true;
+            Assert.IsFalse(fall.ShieldUp(1, Campaign.Won));
+        }
         [TestCase(false)] [TestCase(true)] public void FinalMoonAcceleratesFromADistantLaunchToSurfaceContact(bool beyond)
         {
             var system = beyond ? SolarSystemDescriptor.Beyond(2) : SolarSystemDescriptor.Generate(1);

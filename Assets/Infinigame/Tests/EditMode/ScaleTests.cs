@@ -31,7 +31,7 @@ namespace Infinigame.Tests
         [Test]
         public void EachPlanetHasItsMoons()
         {
-            CollectionAssert.AreEqual(new[] { 0, 0, 1, 2, 4, 7, 5, 2 }, Solar.Planets.Select(Solar.Moons));
+            CollectionAssert.AreEqual(new[] { 0, 0, 1, 2, 115, 293, 29, 16 }, Solar.Planets.Select(Solar.Moons));
             float home = Solar.bodies[SolarSystemDescriptor.Home].radius;
             var moons = Solar.bodies.Where(body => body.orbit.parent > 0).ToArray();
             Assert.AreEqual(0.413f, moons.Max(moon => moon.radius) / home, 0.005f, "the biggest moon of all circles the biggest planet");
@@ -47,19 +47,19 @@ namespace Infinigame.Tests
             for (uint seed = 0; seed < 20; seed++)
             {
                 var system = SolarSystemDescriptor.Generate(seed);
-                var seen = new List<(int parent, double month, double outer)>();
-                foreach (var moon in system.bodies.Where(body => body.orbit.parent > 0))
+                BodyDescriptor previous = null;
+                foreach (var moon in system.bodies.Where(body => body.orbit.parent > 0).OrderBy(body => body.orbit.parent).ThenBy(body => body.orbit.radius))
                 {
                     var planet = system.bodies[moon.orbit.parent];
                     Assert.Less(moon.orbit.Furthest + moon.soiRadius, planet.soiRadius, moon.summary);
                     Assert.Greater(moon.orbit.Nearest - moon.soiRadius, math.max(planet.radius * 2f, planet.ringOuter), moon.summary);
                     Assert.AreEqual(moon.orbit.period, moon.spinPeriod, moon.summary);
-                    foreach (var other in seen.Where(other => other.parent == moon.orbit.parent))
+                    if (previous?.orbit.parent == moon.orbit.parent)
                     {
-                        Assert.Greater(moon.orbit.Nearest - moon.soiRadius, other.outer, "no two moons of a planet can meet");
-                        Assert.Greater(math.abs(moon.orbit.period), other.month, "and the further out, the longer the month");
+                        Assert.Greater(moon.orbit.Nearest - moon.soiRadius, previous.orbit.Furthest + previous.soiRadius, "no two moons of a planet can meet");
+                        Assert.Greater(math.abs(moon.orbit.period), math.abs(previous.orbit.period), "and the further out, the longer the month");
                     }
-                    seen.Add((moon.orbit.parent, math.abs(moon.orbit.period), moon.orbit.Furthest + moon.soiRadius));
+                    previous = moon;
                 }
             }
         }

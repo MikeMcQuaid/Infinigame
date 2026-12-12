@@ -236,13 +236,54 @@ namespace Infinigame.Tests
             StringAssert.Contains("Stalker", game.Scanner.Subject);
         }
 
+        [UnityTest]
+        public IEnumerator NeptuneRevealsItsShieldOnAnEarlyVisit()
+        {
+            game.Jump(Campaign.Buried);
+            yield return null;
+            var shield = Solar.Bodies[game.Fall.world].transform.Find("Planetary shield");
+            Assert.IsNotNull(shield, "The minds already protect Neptune when the player wakes up");
+            Assert.IsFalse(shield.gameObject.activeInHierarchy);
+
+            game.Jump(Campaign.Tower);
+            var neptune = Solar.Bodies[game.Fall.world];
+            float radius = neptune.Descriptor.radius;
+            yield return HoverOver(game.Fall.world, 2 * radius);
+            Assert.AreEqual("Neptune", Body.name);
+            float3 from = Sunward;
+            Player.ship.rotation = quaternion.LookRotationSafe(-from, World(from));
+            HoverAt(from * (3 * radius));
+            yield return null;
+            yield return ReworkShot("neptune-near");
+            shield = neptune.transform.Find("Planetary shield");
+            var membrane = shield.Find("Membrane").GetComponent<MeshRenderer>();
+            Assert.IsTrue(membrane.gameObject.activeInHierarchy);
+            Assert.AreEqual(1, membrane.sharedMaterial.GetFloat("_Visibility"));
+            var mind = shield.Find("Surface mind");
+            Assert.IsTrue(mind.gameObject.activeInHierarchy);
+            float size = mind.localScale.x;
+            Assert.IsTrue(game.Outpost.Shield.admitsExit);
+
+            HoverAt(from * (5.5f * radius));
+            yield return null;
+            yield return null;
+            Assert.That(membrane.sharedMaterial.GetFloat("_Visibility"), Is.InRange(0.01f, 0.99f));
+            Assert.That(mind.localScale.x, Is.InRange(0.01f, size - 0.01f));
+
+            HoverAt(from * (10 * radius));
+            yield return null;
+            yield return ReworkShot("neptune-distant");
+            Assert.IsFalse(shield.gameObject.activeInHierarchy, "Only Neptune's blue cloud tops should show from afar");
+        }
+
         [UnityTest, Timeout(180000)]
         public IEnumerator ReworkMoonfallConsumesTheSystemAndArrivesElsewhere()
         {
             game.Jump(Campaign.Won);
             var target = Solar.Bodies[game.Fall.world];
+            Assert.AreEqual("Neptune", target.name);
             var shield = target.transform.Find("Planetary shield");
-            Assert.IsNotNull(shield, "The shield must be visible from the time the citadel falls");
+            Assert.IsNotNull(shield);
             var membrane = shield.Find("Membrane").GetComponent<MeshRenderer>();
             Assert.Greater(membrane.bounds.extents.x, target.Descriptor.radius);
             var minds = shield.Cast<Transform>().Where(part => part.name == "Surface mind").ToArray();
@@ -265,6 +306,7 @@ namespace Infinigame.Tests
             }
             while (Solar.Clock < game.Fall.began + game.Fall.duration - 3.5) yield return null;
             yield return ReworkShot("moon-shield");
+            Assert.IsTrue(shield.gameObject.activeInHierarchy);
             var camera = Camera.main;
             planet = OnScreen(game.Fall.world);
             Vector3 limb = camera.WorldToViewportPoint(target.transform.position + camera.transform.up * target.Descriptor.radius);
@@ -298,6 +340,7 @@ namespace Infinigame.Tests
             float started = Time.realtimeSinceStartup;
             yield return Until(() => game.Frontier.Whiteout > 0);
             Assert.Less(Time.realtimeSinceStartup - started, 5, "The ship follows the last planet through the horizon within five seconds");
+            Assert.IsTrue(Solar.Bodies.All(body => !body.gameObject.activeSelf), "Consumed worlds must stop streaming terrain");
             Assert.Less(math.distance(Player.ship.position, Solar.ToReference(game.Fall.world)), 1);
             for (float waited = 0; game.Frontier.Whiteout < 0.95f && waited < 45; waited += Time.unscaledDeltaTime) yield return null;
             Assert.GreaterOrEqual(game.Frontier.Whiteout, 0.95f);

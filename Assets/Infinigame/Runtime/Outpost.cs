@@ -69,7 +69,7 @@ namespace Infinigame
         public Interior Rooms { get; private set; }
         public int GeometryVersion { get; private set; }
         public bool Open { get; private set; }
-        public Shield Shield => game.Stage == Campaign.Won && !game.Fall.destroyed && game.CombatWorld == game.Fall.world
+        public Shield Shield => game.CombatWorld == game.Fall.world && game.Fall.ShieldUp(game.Depth, game.Stage)
             ? new Shield { active = true, admitsExit = true, radius = Moonfall.ShieldRadius(game.System.Descriptor.bodies[game.Fall.world]) }
             : new Shield { centre = game.Stage == Campaign.Citadel && Rooms != null ? Core : Position, radius = game.Stage == Campaign.Citadel ? 22 : 45, active = World == game.CombatWorld && !Recovered && (game.Stage == Campaign.Citadel ? !Fallen && (Left > 1 || game.Battle.Foes.Any(foe => foe.stationary && foe.health > 0)) : stage >= Campaign.Tower && stage < Campaign.Citadel) };
         public bool LandingLocked => World == game.System.Reference && stage >= Campaign.Tower && stage < Campaign.Citadel && !Recovered && (!spawned || OuterLeft > 0);
@@ -398,7 +398,7 @@ namespace Infinigame
         void Update()
         {
             if (shell == null) return;
-            shell.gameObject.SetActive(Shield.active);
+            shell.gameObject.SetActive(World == game.System.Reference && Shield.active);
             if (prizeShield != null) prizeShield.gameObject.SetActive(!Fallen);
             flash = Mathf.MoveTowards(flash, 0, Time.deltaTime * 2);
             shimmer.SetFloat("_Hit", flash);

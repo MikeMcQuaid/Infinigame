@@ -573,7 +573,8 @@ namespace Infinigame
             {
                 loadStage = stage;
                 loadPercent = 5 + 90 * ++built / (descriptor.bodies.Length + 3);
-                yield return null;
+                // Small moons have no surface to build until they come into view.
+                if (built > descriptor.bodies.Length || !descriptor.bodies[built - 1].minorMoon || built % 32 == 0) yield return null;
             }
             Enter(worldBuilt: true);
             if (SavedParty != null) RestoreCheckpoint();
@@ -594,11 +595,10 @@ namespace Infinigame
         // mission in hand begins on, settles its hermit and the raiders' outpost and clears the air.
         IEnumerable<string> Load(SolarSystemDescriptor system, int? rebuildWorld = null)
         {
-            if (save.fall.moon < 0)
-            {
-                save.fall.moon = Campaign.FinalMoon(system);
-                save.fall.world = system.bodies[save.fall.moon].orbit.parent;
-            }
+            // Older saves targeted Mars. Keep the chosen launch moon independent of the shield.
+            int moon = Campaign.FinalMoon(system);
+            Fall.world = system.Planet(moon);
+            if (Fall.moon < 0) Fall.moon = moon;
             if (Stage == Campaign.Won && !Fall.armed && !Fall.active && FindMoonYard(system) is Colony yard) Fall.moon = yard.world;
             system.moonfall = save.fall;
             system.shortEarthRoute = save.shortEarthRoute;
@@ -1198,7 +1198,6 @@ namespace Infinigame
             }
             if (Stage == Campaign.Won && MoonYard is Colony yard)
             {
-                Fall.world = system.bodies[Campaign.FinalMoon(system)].orbit.parent;
                 Fall.moon = yard.world;
                 var front = Frontier.State(yard.world, yard.region);
                 front.aliens = front.alienShips = 0;

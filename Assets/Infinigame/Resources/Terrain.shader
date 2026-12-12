@@ -76,6 +76,7 @@ Shader "Infinigame/Terrain"
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Noise.hlsl"
+            #include "Cel.hlsl"
 
             TEXTURE2D(_Albedo0); TEXTURE2D(_Albedo1); TEXTURE2D(_Albedo2); TEXTURE2D(_Albedo3); TEXTURE2D(_Albedo4);
             TEXTURE2D(_Normal0); TEXTURE2D(_Normal1); TEXTURE2D(_Normal2); TEXTURE2D(_Normal3); TEXTURE2D(_Normal4);
@@ -253,7 +254,9 @@ Shader "Infinigame/Terrain"
 
                 float3 normalWS = TransformObjectToWorldNormal(normalize(normalOS + slope));
                 // a world seen from afar is lit from where the sun stands for it, so its phase is right
-                half3 distant = Veil(albedo * (_SunLight.rgb * (0.55 * saturate(dot(normalWS, SunDirection())) + 0.01) + SecondStarlight(normalWS) * 0.55) + glow, input.positionWS, _Sky, _AirRadius);
+                float diffuse = saturate(dot(normalWS, SunDirection()));
+                float phase = CelLight(saturate(dot(TransformObjectToWorldNormal(normalOS), SunDirection())));
+                half3 distant = Veil(albedo * (_SunLight.rgb * (0.55 * lerp(diffuse, phase, 0.65) + 0.01) + SecondStarlight(normalWS) * 0.55) + glow, input.positionWS, _Sky, _AirRadius);
                 if (_Haze <= 0.0) return half4(distant, 1.0);
 
                 InputData inputData = (InputData)0;

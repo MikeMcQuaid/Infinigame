@@ -123,6 +123,7 @@ namespace Infinigame
         // The world the autopilot is flying to, or -1.
         public int Destination { get; private set; } = -1;
         public bool Autopilot => Destination >= 0;
+        string PlanetaryShieldWarning => game.Stage == Campaign.Won ? "PLANETARY SHIELD · A MOON IMPACT CAN BREAK IT" : "PLANETARY SHIELD · ACCESS BLOCKED";
 
         // The world whose surface the ship's instruments measure to, and how far off it is: where
         // the autopilot is headed, or else whichever is nearest.
@@ -611,13 +612,13 @@ namespace Infinigame
             if (frame > 0 && !flying && (field.admitsExit || game.Outpost.LandingLocked) && field.Bounce(before, ref walker.position, ref walker.velocity, 0))
             {
                 walker.landing = SuitLanding.Off;
-                game.Notify(field.admitsExit ? "PLANETARY SHIELD · A MOON IMPACT CAN BREAK IT" : "DESTROY THE SPINE TURRETS TO OPEN THE FIELD");
+                game.Notify(field.admitsExit ? PlanetaryShieldWarning : "DESTROY THE SPINE TURRETS TO OPEN THE FIELD");
             }
             if (frame > 0 && field.Bounce(shipBefore, ref ship.position, ref ship.velocity, Combat.ShipRadius))
             {
                 ship.landed = landing = false; Destination = -1;
                 if (flying) Hurt(20, "Struck a shield"); else if (!game.GodMode) hull = math.max(1, hull - 20);
-                game.Outpost.Flash(); game.Notify(field.admitsExit ? "PLANETARY SHIELD · A MOON IMPACT CAN BREAK IT" : "SHIP REPELLED · LAND OUTSIDE THE FIELD");
+                game.Outpost.Flash(); game.Notify(field.admitsExit ? PlanetaryShieldWarning : "SHIP REPELLED · LAND OUTSIDE THE FIELD");
             }
             walker.impact = ship.impact = 0f;
             // heat: a star cooks a ship that comes close, a giant one that sinks into it, and a furnace world anyone who steps outside

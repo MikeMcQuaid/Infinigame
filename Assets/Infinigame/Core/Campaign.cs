@@ -61,9 +61,10 @@ namespace Infinigame.Core
 
         public static int FinalMoon(SolarSystemDescriptor system)
         {
-            int moon = Array.FindIndex(system.bodies, body => body.name == "Phobos");
-            return moon >= 0 ? moon : Enumerable.Range(1, system.bodies.Length - 1).Last(i => system.bodies[i].kind == BodyKind.Rock
-                && system.bodies[i].orbit.parent > 0 && system.bodies[system.bodies[i].orbit.parent].kind == BodyKind.Rock && system.bodies[i].orbit.parent != SolarSystemDescriptor.Home);
+            // Both generators reserve the outermost planet for the shield.
+            int planet = system.Planets.Last();
+            return Enumerable.Range(1, system.bodies.Length - 1).Where(i => system.bodies[i].orbit.parent == planet)
+                .OrderByDescending(i => system.bodies[i].radius).First();
         }
 
         // The body a mission is on. The citadel is its own.

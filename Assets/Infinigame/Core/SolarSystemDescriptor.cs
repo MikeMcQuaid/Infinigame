@@ -60,7 +60,7 @@ namespace Infinigame.Core
     public class BodyDescriptor
     {
         public string name, summary;
-        public bool destroyed;
+        public bool destroyed, minorMoon;
         public float blight;
         public readonly List<float4> foundations = new List<float4>();
         public Burrow[] burrows = Array.Empty<Burrow>();
@@ -310,7 +310,8 @@ namespace Infinigame.Core
         public double3 OrbitalPosition(int body, double time)
         {
             double3 p = double3.zero;
-            foreach (var star in bodies) if (star.kind == BodyKind.Sun && star.orbit.parent == 0) p -= star.orbit.Position(time) * 0.5;
+            if (generated)
+                foreach (var star in bodies) if (star.kind == BodyKind.Sun && star.orbit.parent == 0) p -= star.orbit.Position(time) * 0.5;
             for (int b = body; b >= 0; b = bodies[b].orbit.parent) p += bodies[b].orbit.Position(time);
             return p;
         }
@@ -319,7 +320,8 @@ namespace Infinigame.Core
         {
             if (moonfall != null && moonfall.active && body == moonfall.moon) return (PositionAt(body, time + 0.01) - PositionAt(body, time - 0.01)) / 0.02;
             double3 v = double3.zero;
-            foreach (var star in bodies) if (star.kind == BodyKind.Sun && star.orbit.parent == 0) v -= star.orbit.Velocity(time) * 0.5;
+            if (generated)
+                foreach (var star in bodies) if (star.kind == BodyKind.Sun && star.orbit.parent == 0) v -= star.orbit.Velocity(time) * 0.5;
             for (int b = body; b >= 0; b = bodies[b].orbit.parent) v += bodies[b].orbit.Velocity(time);
             return v;
         }
@@ -584,7 +586,7 @@ namespace Infinigame.Core
             bodies[0].ringRock = 90f;
             bodies[0].ringThick = 450f;
             bodies[0].ringPeriod = beltYear;
-            Add(new BodyDescriptor
+            var citadel = Add(new BodyDescriptor
             {
                 summary = "the presence's citadel: a vast living labyrinth in the asteroid belt", kind = BodyKind.Station, radius = 900f, soiRadius = 3600f,
                 ground = new float3(0.08f, 0.07f, 0.08f), au = 2.8f,
@@ -651,6 +653,87 @@ namespace Infinigame.Core
             // it circles the wrong way, a captured wanderer
             Satellite(giant, "Triton", "a pink moon of nitrogen frost and geysers, circling backwards", 0.212f * home, 0.78f, 4.5 * r, -5.877, new float3(0.8f, 0.68f, 0.66f), 38f, 4f,
                 new TerrainParams { hillFreq = 7f, hillAmp = 0.012f * home, mountainFreq = 3f, mountainAmp = 0.015f * home, craterFreq = 3f, craterDepth = 0.004f * home }, 0f, 23f);
+
+            // Append the smaller moons so existing saves keep their body indices and seeded terrain.
+            rnd = new Random(math.hash(new uint2(seed, 0x5A7Eu)) | 1u);
+            void SmallMoons(string planet, string catalogue)
+            {
+                int index = bodies.FindIndex(body => body.name == planet);
+                var parent = bodies[index];
+                var major = bodies.FindAll(body => body.orbit.parent == index);
+                var satellites = catalogue.Split('|');
+                if (Array.IndexOf(satellites, citadel.name) >= 0) citadel.name += " Base";
+                // Share the space between the larger moons, clear of rings and spheres of influence.
+                double inner = math.max(2 * parent.radius, parent.ringOuter), month = major[0].orbit.period / day * 0.6;
+                double free = parent.soiRadius - inner;
+                foreach (var body in major) free -= body.orbit.Furthest - body.orbit.Nearest + 2 * body.soiRadius;
+                int next = 0;
+                for (int i = 0; i <= major.Count; i++)
+                {
+                    var neighbour = i < major.Count ? major[i] : null;
+                    double outer = neighbour == null ? parent.soiRadius : neighbour.orbit.Nearest - neighbour.soiRadius;
+                    double limit = neighbour == null ? 2 * month : math.abs(neighbour.orbit.period) / day;
+                    int count = (int)math.round((satellites.Length - next) * (outer - inner) / free);
+                    for (int j = 0; j < count; j++)
+                    {
+                        double t = (j + 0.5) / count;
+                        float radius = home * rnd.NextFloat(0.021f, 0.025f);
+                        Satellite(index, satellites[next++], $"a small cratered moon of {planet}", radius, 0.6f,
+                            math.lerp(inner, outer, t), math.lerp(month, limit, t), rnd.NextFloat(0.35f, 0.75f),
+                            Climate.Sunlit(parent.au), 10f, Cratered(radius, 0.8f, 0.9f), lean: rnd.NextFloat(-14, 14));
+                        bodies[^1].minorMoon = true;
+                    }
+                    if (neighbour == null) break;
+                    free -= outer - inner;
+                    inner = neighbour.orbit.Furthest + neighbour.soiRadius;
+                    month = limit;
+                }
+            }
+
+            // IAU names and provisional designations, December 2026. https://ssd.jpl.nasa.gov/sats/discovery.html
+            SmallMoons("Jupiter",
+                "Amalthea|Himalia|Elara|Pasiphae|Sinope|Lysithea|Carme|Ananke|Leda|Thebe|Adrastea|Metis|Callirrhoe|Themisto|Megaclite|" +
+                "Taygete|Chaldene|Harpalyke|Kalyke|Iocaste|Erinome|Isonoe|Praxidike|Autonoe|Thyone|Hermippe|Aitne|Eurydome|Euanthe|" +
+                "Euporie|Orthosie|Sponde|Kale|Pasithee|Hegemone|Mneme|Aoede|Thelxinoe|Arche|Kallichore|Helike|Carpo|Eukelade|Cyllene|" +
+                "Kore|Herse|S/2010 J1|S/2010 J2|Dia|S/2016 J1|S/2003 J18|S/2011 J2|Eirene|Philophrosyne|S/2017 J1|Eupheme|S/2003 J19|" +
+                "Valetudo|S/2017 J2|S/2017 J3|Pandia|S/2017 J5|S/2017 J6|S/2017 J7|S/2017 J8|S/2017 J9|Ersa|S/2011 J1|S/2003 J2|" +
+                "S/2003 J4|S/2003 J9|S/2003 J10|S/2003 J12|S/2003 J16|S/2003 J23|S/2003 J24|S/2010 J3|S/2010 J4|S/2010 J5|S/2010 J6|" +
+                "S/2011 J3|S/2011 J4|S/2011 J5|S/2011 J6|S/2016 J3|S/2016 J4|S/2017 J10|S/2017 J11|S/2017 J12|S/2017 J13|S/2017 J14|" +
+                "S/2017 J15|S/2017 J16|S/2017 J17|S/2017 J18|S/2018 J2|S/2018 J3|S/2018 J4|S/2018 J5|S/2021 J1|S/2021 J2|S/2021 J3|" +
+                "S/2021 J4|S/2021 J5|S/2021 J6|S/2021 J7|S/2021 J8|S/2022 J1|S/2022 J2|S/2022 J3|S/2024 J1");
+            SmallMoons("Saturn",
+                "Hyperion|Phoebe|Janus|Epimetheus|Helene|Telesto|Calypso|Atlas|Prometheus|Pandora|Pan|Ymir|Paaliaq|Tarvos|Ijiraq|" +
+                "Suttungr|Kiviuq|Mundilfari|Albiorix|Skathi|Erriapus|Siarnaq|Thrymr|Narvi|Methone|Pallene|Polydeuces|Daphnis|Aegir|" +
+                "Bebhionn|Bergelmir|Bestla|Farbauti|Fenrir|Fornjot|Hati|Hyrrokkin|Kari|Loge|Skoll|Surtur|Anthe|Jarnsaxa|Greip|Tarqeq|" +
+                "Aegaeon|Gridr|Angrboda|Skrymir|Gerd|S/2004 S26|Eggther|S/2004 S29|Beli|Gunnlod|Thiazzi|S/2004 S34|Alvaldi|Geirrod|" +
+                "S/2004 S7|S/2004 S12|S/2004 S13|S/2004 S17|S/2004 S21|S/2004 S24|S/2004 S28|S/2004 S31|S/2004 S36|S/2004 S37|" +
+                "S/2004 S39|S/2004 S40|S/2004 S41|S/2004 S42|S/2004 S43|S/2004 S44|S/2004 S45|S/2004 S46|S/2004 S47|S/2004 S48|" +
+                "S/2004 S49|S/2004 S50|S/2004 S51|S/2004 S52|S/2004 S53|S/2004 S54|S/2004 S55|S/2004 S56|S/2004 S57|S/2004 S58|" +
+                "S/2004 S59|S/2004 S60|S/2004 S61|S/2005 S4|S/2005 S5|S/2005 S6|S/2005 S7|S/2006 S1|S/2006 S3|S/2006 S9|S/2006 S10|" +
+                "S/2006 S11|S/2006 S12|S/2006 S13|S/2006 S14|S/2006 S15|S/2006 S16|S/2006 S17|S/2006 S18|S/2006 S19|S/2006 S20|" +
+                "S/2006 S21|S/2006 S22|S/2006 S23|S/2006 S24|S/2006 S25|S/2006 S26|S/2006 S27|S/2006 S28|S/2006 S29|S/2007 S2|" +
+                "S/2007 S3|S/2007 S5|S/2007 S6|S/2007 S7|S/2007 S8|S/2007 S9|S/2007 S10|S/2007 S11|S/2009 S1|S/2009 S2|S/2019 S1|" +
+                "S/2019 S2|S/2019 S3|S/2019 S4|S/2019 S5|S/2019 S6|S/2019 S7|S/2019 S8|S/2019 S9|S/2019 S10|S/2019 S11|S/2019 S12|" +
+                "S/2019 S13|S/2019 S14|S/2019 S15|S/2019 S16|S/2019 S17|S/2019 S18|S/2019 S19|S/2019 S20|S/2019 S21|S/2019 S22|" +
+                "S/2019 S23|S/2019 S24|S/2019 S25|S/2019 S26|S/2019 S27|S/2019 S28|S/2019 S29|S/2019 S30|S/2019 S31|S/2019 S32|" +
+                "S/2019 S33|S/2019 S34|S/2019 S35|S/2019 S36|S/2019 S37|S/2019 S38|S/2019 S39|S/2019 S40|S/2019 S41|S/2019 S42|" +
+                "S/2019 S43|S/2019 S44|S/2020 S1|S/2020 S2|S/2020 S3|S/2020 S4|S/2020 S5|S/2020 S6|S/2020 S7|S/2020 S8|S/2020 S9|" +
+                "S/2020 S10|S/2020 S11|S/2020 S12|S/2020 S13|S/2020 S14|S/2020 S15|S/2020 S16|S/2020 S17|S/2020 S18|S/2020 S19|" +
+                "S/2020 S20|S/2020 S21|S/2020 S22|S/2020 S23|S/2020 S24|S/2020 S25|S/2020 S26|S/2020 S27|S/2020 S28|S/2020 S29|" +
+                "S/2020 S30|S/2020 S31|S/2020 S32|S/2020 S33|S/2020 S34|S/2020 S35|S/2020 S36|S/2020 S37|S/2020 S38|S/2020 S39|" +
+                "S/2020 S40|S/2020 S41|S/2020 S42|S/2020 S43|S/2020 S44|S/2020 S45|S/2020 S46|S/2020 S47|S/2020 S48|S/2020 S49|" +
+                "S/2023 S1|S/2023 S2|S/2023 S3|S/2023 S4|S/2023 S5|S/2023 S6|S/2023 S7|S/2023 S8|S/2023 S9|S/2023 S10|S/2023 S11|" +
+                "S/2023 S12|S/2023 S13|S/2023 S14|S/2023 S15|S/2023 S16|S/2023 S17|S/2023 S18|S/2023 S19|S/2023 S20|S/2023 S21|" +
+                "S/2023 S22|S/2023 S23|S/2023 S24|S/2023 S25|S/2023 S26|S/2023 S27|S/2023 S28|S/2023 S29|S/2023 S30|S/2023 S31|" +
+                "S/2023 S32|S/2023 S33|S/2023 S34|S/2023 S35|S/2023 S36|S/2023 S37|S/2023 S38|S/2023 S39|S/2023 S40|S/2023 S41|" +
+                "S/2023 S42|S/2023 S43|S/2023 S44|S/2023 S45|S/2023 S46|S/2023 S47|S/2023 S48|S/2023 S49|S/2023 S50|S/2023 S51|" +
+                "S/2023 S52|S/2023 S53|S/2023 S54|S/2023 S55|S/2023 S56|S/2023 S57|S/2023 S58|S/2023 S59|S/2023 S60|S/2023 S61|" +
+                "S/2023 S62|S/2023 S63");
+            SmallMoons("Uranus",
+                "Cordelia|Ophelia|Bianca|Cressida|Desdemona|Juliet|Portia|Rosalind|Belinda|Puck|Caliban|Sycorax|Prospero|Setebos|" +
+                "Stephano|Trinculo|Francisco|Margaret|Ferdinand|Perdita|Mab|Cupid|S/2025 U1|S/2023 U1");
+            SmallMoons("Neptune",
+                "Nereid|Naiad|Thalassa|Despina|Galatea|Larissa|Halimede|Psamathe|Sao|Laomedeia|Neso|Hippocamp|S/2002 N5|S/2021 N1");
 
             return new SolarSystemDescriptor { seed = seed, bodies = bodies.ToArray() };
         }

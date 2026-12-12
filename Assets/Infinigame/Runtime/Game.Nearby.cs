@@ -13,7 +13,7 @@ namespace Infinigame
     {
         const string Nearby = "Multiplayer", AddressPage = "Join by address", NamePage = "Player name", PartyDifficulty = "Expedition difficulty";
         public const int Protocol = 5;
-        public const int Generator = 4;
+        public const int Generator = 5;
         [Serializable] public class Pilot
         {
             static readonly string[] symbols = { "◆", "●", "▲", "■" };
@@ -422,7 +422,8 @@ namespace Infinigame
                             }
                         }
                         Send(seat, 'W', initial); Send(seat, 'C', book);
-                        for (int w = 0; w < System.Bodies.Length; w++) SendTerrain(seat, w);
+                        for (int w = 0; w < System.Bodies.Length; w++)
+                            if (!System.Descriptor.bodies[w].minorMoon || System.Descriptor.bodies[w].blasts.Length > 0) SendTerrain(seat, w);
                         return;
                     }
                     if (crewBooks[seat] == null) return;

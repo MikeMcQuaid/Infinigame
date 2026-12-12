@@ -1,6 +1,6 @@
 Shader "Infinigame/Shield"
 {
-    Properties { _PatternScale ("Lattice scale", Float) = 1  _Hit ("Impact", Float) = 0  _FootOpen ("Ground passage", Float) = 0 }
+    Properties { _PatternScale ("Lattice scale", Float) = 1  _Hit ("Impact", Float) = 0  _FootOpen ("Ground passage", Float) = 0  _Visibility ("Visibility", Range(0, 1)) = 1 }
     SubShader
     {
         Tags { "Queue"="Transparent" "RenderType"="Transparent" }
@@ -14,7 +14,7 @@ Shader "Infinigame/Shield"
             #pragma fragment Fragment
             #pragma multi_compile_instancing
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            float _Hit, _FootOpen, _PatternScale;
+            float _Hit, _FootOpen, _PatternScale, _Visibility;
             struct Attributes { float4 p : POSITION; float3 n : NORMAL; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct V { float4 pos:SV_POSITION; float3 world:TEXCOORD0; float3 normal:TEXCOORD1; float3 field:TEXCOORD2; UNITY_VERTEX_OUTPUT_STEREO };
             V Vertex(Attributes input)
@@ -42,7 +42,7 @@ Shader "Infinigame/Shield"
                 float lanes = Stripe(i.field.y * 0.16);
                 float pattern = lerp(lattice, lanes, _FootOpen);
                 half3 tint = lerp(half3(0.62, 0.17, 0.78), half3(0.09, 0.69, 0.66), _FootOpen);
-                return half4(tint, lerp(0.14, 0.035, _FootOpen) + pattern * 0.25 + rim * 0.22 + saturate(_Hit) * 0.18);
+                return half4(tint, _Visibility * (lerp(0.14, 0.035, _FootOpen) + pattern * 0.25 + rim * 0.22 + saturate(_Hit) * 0.18));
             }
             ENDHLSL
         }

@@ -130,8 +130,8 @@ namespace Infinigame
                 Bodies[i].IsReference = i == Reference;
                 Bodies[i].transform.SetPositionAndRotation(Scene(Descriptor.PositionAt(i, Clock)), math.mul(toScene, Descriptor.bodies[i].Rotation(Clock)));
                 if (orbits[i] == null) continue;
-                orbits[i].enabled = ShowOrbits && !Descriptor.bodies[i].destroyed;
-                if (!ShowOrbits) continue;
+                orbits[i].enabled = ShowOrbits && !Descriptor.bodies[i].destroyed && (!Descriptor.bodies[i].minorMoon || Charted(i));
+                if (!orbits[i].enabled) continue;
                 var orbit = Descriptor.bodies[i].orbit;
                 double3 centre = Descriptor.PositionAt(orbit.parent, Clock);
                 orbits[i].widthMultiplier = Vector3.Distance(Camera.main.transform.position, Scene(centre)) * 0.003f;
