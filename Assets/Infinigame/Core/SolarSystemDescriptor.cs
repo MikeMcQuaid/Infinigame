@@ -300,6 +300,7 @@ namespace Infinigame.Core
     {
         public int schemaVersion = 1;
         internal readonly Dictionary<int, float3> missionSites = new Dictionary<int, float3>();
+        internal int[] destinations;
         public uint seed;
         public BodyDescriptor[] bodies;
         public Moonfall moonfall;
@@ -739,7 +740,7 @@ namespace Infinigame.Core
         }
 
         // A separate stream leaves the original system's random draws untouched.
-        public static SolarSystemDescriptor Beyond(uint seed)
+        public static SolarSystemDescriptor Beyond(uint seed, bool legacyRoute = false)
         {
             var rnd = new Random(math.hash(new uint2(seed, 0x7531u)) | 1u);
             var original = Generate(seed);
@@ -753,6 +754,8 @@ namespace Infinigame.Core
                 ground = rnd.NextFloat3(0.2f, 0.8f), sky = new float3(0.3f, 0.6f, 0.9f), dusk = new float3(1, 0.3f, 0.1f),
                 air = living ? 1 : 0, cloud = living ? 0.45f : 0, spinPeriod = rnd.NextFloat(480, 900),
                 terrain = new TerrainParams { hillFreq = 6, hillAmp = radius * 0.025f, mountainFreq = 3, mountainAmp = radius * 0.06f,
+                    // With zero frequency an entire world can fall below sea level.
+                    continentFreq = legacyRoute ? 0 : 1.2f, plains = legacyRoute ? 0 : math.max(5, radius * 0.012f),
                     seaDepth = living ? radius * 0.02f : 0, offset = rnd.NextFloat3(-100, 100) },
             };
             void Planet(BodyDescriptor body)
@@ -795,6 +798,7 @@ namespace Infinigame.Core
                 for (int m = 0; m < moons; m++) Moon(parent, rnd.NextBool());
             }
             // The finale always has a small moon and an uninhabited target of its own.
+            int finalPlanet = bodies.Count;
             Planet(Rock(650, false));
             Moon(bodies.Count - 1, false);
             var station = Array.Find(original.bodies, body => body.kind == BodyKind.Station);
@@ -810,7 +814,20 @@ namespace Infinigame.Core
                 do body.name = Name(ref rnd); while (!names.Add(body.name));
                 body.summary = body.kind == BodyKind.Sun ? "a star beyond the singularity" : body.kind == BodyKind.Station ? "the presence's citadel" : body.SeaRadius > 0 ? "a living world beyond the singularity" : "an uncharted world";
             }
-            return new SolarSystemDescriptor { seed = seed, bodies = bodies.ToArray(), generated = true };
+            // Keep old expeditions on the original home moon and two inner planets.
+            var route = new List<int> { SolarSystemDescriptor.Moon, 1, 2 };
+            if (!legacyRoute)
+            {
+                for (int i = SolarSystemDescriptor.Moon + 1; i < finalPlanet; i++)
+                    if (bodies[i].kind == BodyKind.Rock) route.Add(i);
+                var shuffle = new Random(math.hash(new uint2(seed, 0xF2B7u)) | 1u);
+                for (int i = 0; i < 3; i++)
+                {
+                    int j = shuffle.NextInt(i, route.Count);
+                    (route[i], route[j]) = (route[j], route[i]);
+                }
+            }
+            return new SolarSystemDescriptor { seed = seed, bodies = bodies.ToArray(), generated = true, destinations = route.GetRange(0, 3).ToArray() };
         }
 
         // Days in the home world's year. The real 365 would take sixty hours to play through; at

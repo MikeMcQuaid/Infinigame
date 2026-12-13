@@ -154,6 +154,186 @@ namespace Infinigame.Tests
                 - system.bodies[fall.moon].radius - system.bodies[fall.world].radius;
             Assert.That(clearance, Is.InRange(1, 3 * system.bodies[fall.world].radius));
         }
+        [TestCase(Upgrade.Damage, 15)]
+        [TestCase(Upgrade.FireRate, 12)]
+        [TestCase(Upgrade.Toughness, 15)]
+        [TestCase(Upgrade.Energy, 18)]
+        [TestCase(Upgrade.Recovery, 18)]
+        public void SuitAttributesShowPercentagesOfLevelOne(Upgrade upgrade, int gain)
+        {
+            var progress = new Progression();
+            StringAssert.EndsWith("100%", progress.Describe(upgrade));
+            StringAssert.EndsWith($"100% → {100 + gain}%", progress.Describe(upgrade, preview: true));
+            progress.experience = progress.Required;
+            Assert.IsTrue(progress.Improve(upgrade));
+            StringAssert.EndsWith($"{100 + gain}% → {100 + 2 * gain}%", progress.Describe(upgrade, preview: true));
+        }
+        [Test] public void LaterSystemsShuffleThreeDistinctSurfaceDestinations()
+        {
+            var routes = Enumerable.Range(1, 12).Select(seed =>
+            {
+                var system = SolarSystemDescriptor.Beyond((uint)seed);
+                var worlds = Enumerable.Range(Campaign.Tower, 3).Select(i => Campaign.World(system, i)).ToArray();
+                Assert.AreEqual(3, worlds.Distinct().Count());
+                Assert.IsTrue(worlds.All(i => system.bodies[i].kind == BodyKind.Rock && i != SolarSystemDescriptor.Home && i != system.Planets.Last()));
+                for (int i = 0; i < worlds.Length; i++)
+                {
+                    var body = system.bodies[worlds[i]];
+                    Assert.Greater(body.GroundRadius(Campaign.Site(system, Campaign.Tower + i)), body.SeaRadius, $"Seed {seed}, {body.name}");
+                }
+                return string.Join(",", worlds);
+            });
+            Assert.Greater(routes.Distinct().Count(), 1);
+        }
+        [Test] public void PerksHaveDistinctDescriptionsAndKeepTheirSaveIds()
+        {
+            var perks = System.Enum.GetValues(typeof(Perk)).Cast<Perk>().ToArray();
+            CollectionAssert.AreEqual(new[] { Perk.Slipstream, Perk.Dynamo, Perk.Reserve, Perk.HeatSink, Perk.QuickRepair, Perk.Evasion }, perks.Take(6));
+            Assert.GreaterOrEqual(perks.Length, 20);
+            Assert.AreEqual(perks.Length, perks.Select(Progression.Describe).Distinct().Count());
+        }
+
+        [Test] public void PerkDrawChangesWithSeedAndLevelAndExcludesEquippedOrUnavailablePerks()
+        {
+            var progress = new Progression();
+            int kit = Campaign.Kit(Campaign.Citadel);
+            var all = System.Enum.GetValues(typeof(Perk)).Cast<Perk>().ToArray();
+            CollectionAssert.AreEquivalent(all, Enumerable.Range(1, 256).SelectMany(i => progress.Offers((uint)i, kit)).Distinct());
+            var early = Enumerable.Range(1, 100).SelectMany(i => progress.Offers((uint)i, Campaign.Kit(Campaign.SecondBurrow))).Distinct();
+            CollectionAssert.DoesNotContain(early, Perk.Broadside);
+            CollectionAssert.DoesNotContain(early, Perk.Deadeye);
+            CollectionAssert.DoesNotContain(early, Perk.Slipstream);
+            var starting = Enumerable.Range(1, 100).SelectMany(i => progress.Offers((uint)i, Campaign.Kit(Campaign.Buried))).Distinct();
+            CollectionAssert.DoesNotContain(starting, Perk.Focus);
+            CollectionAssert.DoesNotContain(starting, Perk.Recycler);
+
+            progress.perks.AddRange(progress.Offers(12, kit));
+            var draws = Enumerable.Range(1, 50).Select(level =>
+            {
+                progress.level = level;
+                var draw = progress.Offers(12, kit);
+                CollectionAssert.AreEqual(draw, progress.Copy().Offers(12, kit));
+                Assert.AreEqual(3, draw.Length);
+                CollectionAssert.AllItemsAreUnique(draw);
+                Assert.IsFalse(draw.Any(progress.perks.Contains));
+                return string.Join(",", draw);
+            });
+            Assert.Greater(draws.Distinct().Count(), 40);
+        }
+
+        [Test] public void OffensivePerksStackOnlyOnTheMatchingEquipment()
+        {
+            Weapon With(Weapon item, params Perk[] choices) => Progression.Modify(item, choices.ToList(), 30);
+            var beam = With(Combat.Arms[1], Perk.Focus, Perk.Recycler, Perk.Momentum);
+            Assert.AreEqual(42 * 1.5f * 1.3f, beam.damage, 0.001f);
+            Assert.AreEqual(15, beam.energy);
+            var rail = With(Combat.Guns[3], Perk.Deadeye, Perk.SnapCharge, Perk.Focus);
+            Assert.AreEqual(650 * 1.75f, rail.damage);
+            Assert.AreEqual(0.95f * 0.75f, rail.charge, 0.001f);
+            var missile = With(Combat.Arms[2], Perk.Hunter);
+            Assert.AreEqual(6, missile.homing);
+            Assert.AreEqual(2.55f, missile.period, 0.001f);
+            Assert.AreEqual(7, With(Combat.Arms[4], Perk.Corona).period);
+            Assert.AreEqual(0.06f, With(Combat.Guns[0], Perk.Broadside).period, 0.001f);
+            Assert.AreEqual(112, With(Combat.Arms[0], Perk.Brawler).damage);
+            Assert.AreEqual(98, With(Combat.Arms[0], Perk.GlassCannon).damage);
+            Assert.AreEqual(70, Combat.Arms[0].damage);
+        }
+
+        [Test] public void DefensivePerksReactToIntegrityPowerAndCloak()
+        {
+            var progress = new Progression { perks = { Perk.Adrenaline, Perk.Barrier, Perk.Ghost } };
+            Assert.AreEqual(1, progress.Incoming(0, 0.3f, 74));
+            Assert.AreEqual(0.1875f, progress.Incoming(0, 0.2f, 75, true));
+            progress.perks.Clear();
+            progress.perks.AddRange(new[] { Perk.Dreadnought, Perk.GlassCannon, Perk.ShockGuard });
+            Assert.AreEqual(0.8f, progress.SuitStrength);
+            Assert.AreEqual(1.5f, progress.HullStrength);
+            Assert.AreEqual(1.25f, progress.Incoming(0));
+            Assert.AreEqual(0.25f, progress.ImpactDamage);
+            progress.perks[0] = Perk.Vanguard;
+            Assert.AreEqual(1.5f, progress.SuitStrength);
+            Assert.AreEqual(0.8f, progress.HullStrength);
+            progress.perks[1] = Perk.Phoenix;
+            float health = 30, energy = 120;
+            progress.HitSuit(ref health, ref energy, 200, true);
+            Assert.AreEqual(1, health);
+            Assert.AreEqual(20, energy);
+            progress.HitSuit(ref health, ref energy, 200, true);
+            Assert.LessOrEqual(health, 0);
+        }
+
+        [Test] public void RepairAndRechargePerksCombineWithRanks()
+        {
+            var progress = new Progression { perks = { Perk.Regenerator, Perk.Engineer, Perk.HotWire } };
+            progress.ranks[(int)Upgrade.Recovery]++;
+            progress.ranks[(int)Upgrade.Energy]++;
+            Assert.AreEqual(progress.Recovery, progress.Repairs(0.6f, false));
+            Assert.AreEqual(6 * progress.Recovery, progress.Repairs(0.4f, true));
+            Assert.AreEqual(-25, progress.ExtraEnergy);
+            Assert.AreEqual(1.5f * progress.Energy, progress.Recharge(false));
+        }
+
+        [Test] public void MovementPerksOnlyApplyWhileSprintingOrBoosting()
+        {
+            var ground = new BodyDescriptor { kind = BodyKind.Rock, radius = 1000 };
+            var walker = Walker.Spawn(ground, math.up(), math.forward());
+            var move = new WalkerInput { move = new float2(0, 1), sprinter = true };
+            var ship = new ShipState { position = math.up() * 2000, rotation = quaternion.identity };
+            var fly = new ShipInput { thrust = math.forward(), afterburner = true };
+            for (int i = 0; i < 30; i++) Walker.Step(ref walker, move, ground, World.Dt);
+            Assert.AreEqual(Tuning.WalkSpeed, math.length(walker.velocity), 0.1f);
+            move.sprint = true;
+            for (int i = 0; i < 30; i++) Walker.Step(ref walker, move, ground, World.Dt);
+            Assert.AreEqual(1.5f * Tuning.SprintSpeed, math.length(walker.velocity), 0.1f);
+            Ship.Step(ref ship, fly, ground, true, World.Dt);
+            Assert.AreEqual(1, ship.velocity.z, 0.01f);
+            fly.boost = true;
+            Ship.Step(ref ship, fly, ground, true, World.Dt);
+            Assert.AreEqual(3.5f, ship.velocity.z, 0.01f);
+        }
+
+        [Test] public void PerksStackUntilOneIsExplicitlyReplaced()
+        {
+            var progress = new Progression { experience = 1000 };
+            Assert.IsTrue(progress.Improve(Upgrade.Energy, Perk.Slipstream));
+            Assert.IsTrue(progress.Improve(Upgrade.Damage, Perk.Dynamo));
+            Assert.IsTrue(progress.Improve(Upgrade.Toughness, Perk.Reserve));
+            float spare = progress.experience;
+            Assert.IsFalse(progress.Improve(Upgrade.Damage, Perk.Dynamo, 0));
+            Assert.IsFalse(progress.Improve(Upgrade.Damage, Perk.HeatSink));
+            Assert.AreEqual(spare, progress.experience);
+            Assert.AreEqual(0.5f, progress.ThrustCost);
+            Assert.AreEqual(progress.Energy / 2, progress.Recharge(true));
+            Assert.AreEqual(50, progress.ExtraEnergy);
+            Assert.IsTrue(progress.Improve(Upgrade.FireRate, Perk.HeatSink, 1));
+            Assert.IsTrue(progress.Improve(Upgrade.Recovery));
+            CollectionAssert.AreEqual(new[] { Perk.Slipstream, Perk.HeatSink, Perk.Reserve }, progress.perks);
+            Assert.AreEqual(0, progress.Recharge(true));
+            Assert.AreEqual(0.25f, progress.HeatDamage);
+            Assert.IsTrue(progress.Improve(Upgrade.Recovery, Perk.QuickRepair, 0));
+            Assert.IsTrue(progress.Improve(Upgrade.Recovery, Perk.Evasion, 2));
+            Assert.AreEqual(2, progress.RepairDelay);
+            Assert.AreEqual(1, progress.Incoming(0));
+            Assert.AreEqual(0.7f, progress.Incoming(30));
+        }
+
+        [Test] public void EachNewSystemHasADifferentFixedMissionOrder()
+        {
+            var stages = Enumerable.Range(Campaign.Tower, 3).ToArray();
+            CollectionAssert.AreEqual(stages, stages.Select(i => Campaign.MissionIndex(i, null)));
+            for (uint seed = 1; seed <= 12; seed++)
+            {
+                var order = stages.Select(i => Campaign.MissionIndex(i, seed)).ToArray();
+                CollectionAssert.AreEquivalent(stages, order);
+                CollectionAssert.AreNotEqual(order, stages.Select(i => Campaign.MissionIndex(i, seed + 1)));
+                Assert.AreEqual(Campaign.Citadel, Campaign.MissionIndex(Campaign.Citadel, seed));
+                Assert.AreEqual(Campaign.Kit(Campaign.Citadel), Campaign.Kit(Campaign.Citadel, seed));
+            }
+            var legacy = SolarSystemDescriptor.Beyond(3, true);
+            CollectionAssert.AreEqual(new[] { 4, 1, 2 }, stages.Select(i => Campaign.World(legacy, i)));
+        }
+
         [Test] public void LevelsCarryExperienceAndRequireEarnedXP()
         {
             var progress = new Progression { experience = 140 };

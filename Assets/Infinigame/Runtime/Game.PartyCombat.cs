@@ -190,9 +190,12 @@ namespace Infinigame
             var weapon = p.flying ? Combat.Guns[shot.slot - Combat.Arms.Length] : Combat.Arms[shot.slot];
             if (!Campaign.Has(save.kit, weapon.needs)) return;
             if (weapon.melee && !Campaign.Has(save.kit, Gear.Beams)) { weapon.damage = 18; weapon.blast = 0; }
+            var perks = p.perks ??= new List<Perk>();
+            weapon = Progression.Modify(weapon, perks, math.length(p.velocity));
             float period = weapon.beam ? 0.09f : weapon.sweep ? 0.24f : weapon.melee ? 0.07f : weapon.period;
             float now = Time.time;
-            batteries[seat] = math.min(Suit.Capacity + 50, batteries[seat] + Suit.Recharge * math.max(0, now - chargedAt[seat]));
+            batteries[seat] = math.min(Suit.Capacity + 50 + Progression.EnergyBonus(perks),
+                batteries[seat] + Suit.Recharge * Progression.ChargeRate(perks) * math.max(0, now - chargedAt[seat]));
             chargedAt[seat] = now;
             bool sweeping = weapon.sweep && sweepUntil[seat] > now;
             if (!sweeping && !Suit.Spend(ref batteries[seat], weapon.energy * (weapon.beam ? period : 1))) return;

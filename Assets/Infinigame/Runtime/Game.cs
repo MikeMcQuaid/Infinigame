@@ -40,7 +40,7 @@ namespace Infinigame
             public int missionReset, mends, refits;
             public int version;
             public uint seed = NewSeed?.Invoke() ?? (unchecked((uint)Guid.NewGuid().GetHashCode()) | 1u);
-            public Progression progression = new Progression(), checkpoint = new Progression();
+            public Progression progression = new Progression();
             public int depth = 1, runs, deaths;
             public EscortOrders escorts = new EscortOrders();
             // which mission is in hand, and everything won by the ones before it, as Campaign's bits
@@ -48,7 +48,8 @@ namespace Infinigame
             public Difficulty difficulty = Difficulty.Normal;
             public int fitted = -1;
             public double clock;
-            public bool gate, usedCheats, shortEarthRoute, longEarthRoute;
+            public bool gate, usedCheats, shortEarthRoute, longEarthRoute, legacyRoute;
+            public uint? Route => depth > 1 && !legacyRoute ? seed : (uint?)null;
             public string achievementOwner;
             public Achievements achievements;
             public Presence presence = new Presence();
@@ -64,8 +65,11 @@ namespace Infinigame
 
         // How many slots there are, and how many clicks it takes to dig out of the ground.
         int dugHands;
-        const int SaveVersion = 7;
+        const int SaveVersion = 8;
         public const int Slots = 3, Digs = 2;
+        public const string NewMode = "Choose expedition";
+        bool plus;
+        bool PlusUnlocked => collection.Book.Count(Feat.DifferentSky) > 0;
         const string CloudConflict = "Choose slot copy";
         CloudSaves cloud;
         bool syncing;
@@ -140,14 +144,27 @@ namespace Infinigame
         // the citadel has fallen) and how tough that makes the raiders.
         public Progression Progression => save.progression;
         Upgrade? upgrade;
-        public bool Levelling => Paused && Page == "Level up";
+        const string ChoosePerk = "Choose a perk", ReplacePerk = "Replace a perk";
+        Perk[] offers;
+        Perk? perk;
+        public bool Levelling => Paused && Page is "Level up" or ChoosePerk or ReplacePerk;
+        public string LevelPrompt => Page == ChoosePerk ? $"{Progression.perks.Count} OF {Progression.Slots} SLOTS FILLED   ·   CHOOSE A PERK OR SKIP"
+            : Page == ReplacePerk ? "CHOOSE A PERK TO GIVE UP" : "SELECT AN ATTRIBUTE, THEN CONFIRM";
         public bool FactoryUnlocked => Stage > Campaign.FirstBurrow || Stage == Campaign.FirstBurrow && Outpost.SiteCleared;
         public int Depth => save.depth;
         public float Pressure => War.Pressure(save.deaths);
         public EscortOrders Escorts => save.escorts;
         public int Stage => save.stage;
         public int Threat => 1 + 4 * (save.depth - 1) + save.stage / 4 + (int)(Presence.played / 1800);
-        public Mission Mission => Campaign.Missions[math.min(save.stage, Campaign.Citadel)];
+        public int MissionIndex(int stage) => Campaign.MissionIndex(stage, save.Route);
+        public Mission Mission => MissionAt(math.min(Stage, Campaign.Citadel));
+        public Mission MissionAt(int stage)
+        {
+            var mission = Campaign.Missions[MissionIndex(stage)];
+            if (Depth > 1 && stage >= Campaign.Tower && stage < Campaign.Citadel)
+                mission.name = mission.world = System.Descriptor.bodies[Campaign.World(System.Descriptor, stage)].name;
+            return mission;
+        }
         // Still under the ground, and how many handfuls of it have been torn away.
         bool rebuildingUnderground;
         public bool Buried => guest ? burial != null || arriving?.recovery?.buried == true : save.stage == Campaign.Buried || rebuildingUnderground;
@@ -237,16 +254,20 @@ namespace Infinigame
                 ? "✓ " + w.name : Player.Has(w.needs) ? "○ " + w.name : "Undiscovered"));
         }
 
-        public string[] Items => NearbyPage ? NearbyItems() : Levelling ? Enumerable.Range(0, Progression.ranks.Length)
-            .Select(i => (upgrade == (Upgrade)i ? "•  " : "") + Progression.Preview((Upgrade)i, Player.Weapon.damage))
+        public string[] Items => NearbyPage ? NearbyItems()
+            : Page == ChoosePerk ? offers.Select(Progression.Describe).Append("Skip perk").ToArray()
+            : Page == ReplacePerk ? Progression.perks.Select(Progression.Describe).Append("Back").ToArray()
+            : Levelling ? Enumerable.Range(0, Progression.ranks.Length)
+            .Select(i => (upgrade == (Upgrade)i ? "•  " : "") + Progression.Describe((Upgrade)i, preview: true))
             .Append(upgrade.HasValue ? "Confirm upgrade" : "Select an attribute").ToArray()
             : Page == "Fleet orders" ? new[] { $"ORDERS   ·   {Escorts.order.ToString().ToUpperInvariant()}", "Back" }
             : Dead ? Over : Confirming ? new[] { "Cancel", "Confirm" }
             : Page == CollectionPage ? AchievementRows()
+            : Page == NewMode ? new[] { "New game", "New Game+", "Back" }
             : Page == CloudConflict ? conflictChoices
             : Page == NewDifficulty ? Enum.GetNames(typeof(Difficulty)).Append("Back").ToArray()
             : Page == Cheats ? new[] { "Choose mission", "Take every weapon and all gear", "Mend suit and hull", "Next system", $"INVULNERABLE   ·   {(GodMode ? "ON" : "OFF")}", "Back" }
-            : Page == "Missions" ? Campaign.Missions.Select(mission => mission.name).Append("Build moon engines").Append("Replay the moon finale").Select((name, i) => $"{i + 1}. {name}").Append("Back").ToArray()
+            : Page == "Missions" ? Campaign.Missions.Select((_, i) => MissionAt(i).name).Append("Build moon engines").Append("Replay the moon finale").Select((name, i) => $"{i + 1}. {name}").Append("Back").ToArray()
             : Voice >= 0 ? (Oracle.Enabled ? new[] { "Disconnect language model" } :
                 (Connected(Voice) ? new[] { "Use this account" } : Array.Empty<string>()).Concat(Oracle.Roads(Voice)).Append("Use the key on the clipboard"))
                 .Append("Back").ToArray()
@@ -266,8 +287,11 @@ namespace Infinigame
         // and what the highlighted item would do.
         bool Connected(int i) => signedIn[i] == "YOUR OWN KEY" || signedIn[i]?.StartsWith("SIGNED IN") == true;
         public string Standing => Voice < 0 ? null : $"{signedIn[Voice]}{(Oracle.Enabled && Voice == Oracle.Voice && Connected(Voice) ? "   ·   IN USE" : "")}   ·   {Oracle.Used(Voice)}";
-        public string Hint => NearbyPage ? NearbyHint : Page == CollectionPage ? AchievementHint()
+        public string Hint => Page == ReplacePerk ? Progression.Describe(perk.Value)
+            : Page == ChoosePerk ? Progression.Describe(upgrade.Value, preview: true)
+            : NearbyPage ? NearbyHint : Page == CollectionPage ? AchievementHint()
             : Page == null && Title && Selected == Slots + 1 ? "View your achievements across expeditions."
+            : Page == NewMode ? Selected == 2 ? "" : Selected == 1 ? "Start in orbit in a fresh second system with all first-system equipment and a level one suit." : "Begin the original expedition on Earth."
             : Page == WristAlignment ? "Raise your left arm to preview. Adjust the distance along your arm, clearance above it, mounting side and screen angle."
             : Page == HandAlignment ? "Hold the controllers naturally. Setback slides both gloves towards your elbows. Yaw and roll mirror between hands."
             : Page == "Fleet orders" ? Frontier.FleetHint
@@ -305,7 +329,7 @@ namespace Infinigame
                 _ => $"{Oracle.Model(Voice).name} · lowest effort · requests use your own account",
             }
             // on the pause menu itself: what there is to do, and what it wins
-            : Page == null && !Title && !Dead && save.stage < Campaign.Won ? MissionAction + (Mission.wins.Length > 0 ? "   ·   REWARD: " + Campaign.Spoils(Stage) : "")
+            : Page == null && !Title && !Dead && save.stage < Campaign.Won ? MissionAction + (Mission.wins.Length > 0 ? "   ·   REWARD: " + Campaign.Spoils(MissionIndex(Stage)) : "")
             : "";
         // Detail and music are the device's to remember, not a character's. Tests keep theirs under another name.
         public static string Prefs = "infinigame";
@@ -318,7 +342,7 @@ namespace Infinigame
         public bool CanWarp => false;
 
         // What the interact key would do right now.
-        public string Prompt => !Outpost.Near && Hermit.Near ? $"Talk to {Hermit.Name}" : Outpost.Near ? Outpost.EquipmentReady ? $"Collect {Campaign.Spoils(save.stage).ToLowerInvariant()}" : "Arm burrow demolition" : Player.Prompt ?? ((Frontier.CanBuild(2) || NearFactory && Frontier.CanBuild(0)) ? Frontier.Construction : null);
+        public string Prompt => !Outpost.Near && Hermit.Near ? $"Talk to {Hermit.Name}" : Outpost.Near ? Outpost.EquipmentReady ? $"Collect {Campaign.Spoils(MissionIndex(Stage)).ToLowerInvariant()}" : "Arm burrow demolition" : Player.Prompt ?? ((Frontier.CanBuild(2) || NearFactory && Frontier.CanBuild(0)) ? Frontier.Construction : null);
 
         [NonSerialized] public SolarSystemDescriptor PreparedSystem;
         Save save;
@@ -360,9 +384,12 @@ namespace Infinigame
         {
             if (string.IsNullOrEmpty(text)) return "Empty slot";
             var header = JsonUtility.FromJson<SlotHeader>(text);
-            string mission = header.stage >= Campaign.Won ? "System freed" : Campaign.Missions[header.stage].name;
+            string mission = SlotMission(header.depth, header.stage);
             return $"{mission} · system {header.depth} · {header.clock / 60:0} min";
         }
+
+        static string SlotMission(int depth, int stage) => stage >= Campaign.Won ? "The system is free"
+            : depth > 1 && stage >= Campaign.Tower && stage < Campaign.Citadel ? $"Foothold {stage - Campaign.Tower + 1} of 3" : Campaign.Missions[stage].name;
 
         Save Read(int slot)
         {
@@ -371,6 +398,7 @@ namespace Infinigame
             {
                 JsonUtility.FromJsonOverwrite(File.ReadAllText(SlotPath(slot)), read);
                 TrimConversation(read.talk ??= new List<string>());
+                if (read.version < 8 && read.depth > 1) read.legacyRoute = true;
                 if (read.version < 5)
                 {
                     // Retired surface missions have no walls in the new citadel.
@@ -398,11 +426,11 @@ namespace Infinigame
                 }
             }
             if (read.version < 4)
-            {
                 read.progression.level = 1 + read.progression.ranks.Sum();
-                read.checkpoint.level = 1 + read.checkpoint.ranks.Sum();
-            }
+            read.progression.perks ??= new List<Perk>();
             collection?.Restore(read.achievementOwner, read.achievements);
+            if (read.legacyRoute && !read.usedCheats && (read.achievementOwner ?? "") == collection?.Owner)
+                collection.Book.Record(Feat.DifferentSky);
             read.version = SaveVersion;
             return read;
         }
@@ -555,11 +583,11 @@ namespace Infinigame
                 if (component != this) component.enabled = false;
             uint seed = Seed;
             int depth = Depth;
-            bool shortEarthRoute = save.shortEarthRoute, longEarthRoute = save.longEarthRoute;
+            bool shortEarthRoute = save.shortEarthRoute, longEarthRoute = save.longEarthRoute, legacyRoute = save.legacyRoute;
             // Pure world generation and landing-site searches can run while the visor still redraws.
             var chart = Task.Run(() =>
             {
-                var system = depth == 1 ? SolarSystemDescriptor.Generate(seed) : SolarSystemDescriptor.Beyond(seed);
+                var system = depth == 1 ? SolarSystemDescriptor.Generate(seed) : SolarSystemDescriptor.Beyond(seed, legacyRoute);
                 system.shortEarthRoute = shortEarthRoute;
                 system.longEarthRoute = longEarthRoute;
                 Campaign.Site(system, 0);
@@ -591,16 +619,21 @@ namespace Infinigame
             Ready = true;
         }
 
-        // Builds the saved seed's system, terrain and gravity together, round the world the
-        // mission in hand begins on, settles its hermit and the raiders' outpost and clears the air.
-        IEnumerable<string> Load(SolarSystemDescriptor system, int? rebuildWorld = null)
+        void SetMoonfall(SolarSystemDescriptor system)
         {
             // Older saves targeted Mars. Keep the chosen launch moon independent of the shield.
             int moon = Campaign.FinalMoon(system);
             Fall.world = system.Planet(moon);
             if (Fall.moon < 0) Fall.moon = moon;
             if (Stage == Campaign.Won && !Fall.armed && !Fall.active && FindMoonYard(system) is Colony yard) Fall.moon = yard.world;
-            system.moonfall = save.fall;
+            system.moonfall = Fall;
+        }
+
+        // Builds the saved seed's system, terrain and gravity together, round the world the
+        // mission in hand begins on, settles its hermit and the raiders' outpost and clears the air.
+        IEnumerable<string> Load(SolarSystemDescriptor system, int? rebuildWorld = null)
+        {
+            SetMoonfall(system);
             system.shortEarthRoute = save.shortEarthRoute;
             system.longEarthRoute = save.longEarthRoute;
             Campaign.Site(system, 0);
@@ -611,13 +644,13 @@ namespace Infinigame
             foreach (int i in System.Build(system, reference))
                 yield return $"World {i + 1}/{system.bodies.Length}  ·  {system.bodies[i].name}";
             yield return "Placing the recovery robot";
-            save.kit |= Campaign.Kit(save.stage);
+            save.kit |= Campaign.Kit(save.stage, save.Route);
             if (Presence.fronts == null) Presence.fronts = new List<Front>();
             Player.kit = save.kit;
             Player.cloaked = false;
             save.fitted = Suit.Default(save.kit);
             Player.fitted = save.fitted;
-            Player.energy = Player.Powered ? Suit.Capacity : 3;
+            Player.energy = Player.Powered ? Player.MaxEnergy : 3;
             Hermit.Settle();
             Battle.Reset();
             yield return "Growing burrows";
@@ -630,14 +663,14 @@ namespace Infinigame
         // or, once the ship can leave the air, in orbit.
         void Enter(bool worldBuilt = false)
         {
-            bool lostShip = Dead && Player.flying && Player.Has(Gear.Ship);
+            bool lostShip = Dead && Player.ShipLost;
             Colony factory = Dead ? Colonies.Where(site => Presence.fronts.Any(f => f.world == site.world && f.region == site.region && f.factory))
                 .OrderByDescending(site => lostShip && Presence.fronts.Any(f => f.world == site.world && f.region == site.region && f.shipyard))
                 .ThenByDescending(site => site.world == System.Reference).ThenBy(site => math.distancesq(site.site, Player.Position)).FirstOrDefault() : null;
             rebuildingUnderground = Dead && factory == null;
             if (!worldBuilt)
             {
-                var system = PreparedSystem ?? (Depth == 1 ? SolarSystemDescriptor.Generate(Seed) : SolarSystemDescriptor.Beyond(Seed));
+                var system = PreparedSystem ?? (Depth == 1 ? SolarSystemDescriptor.Generate(Seed) : SolarSystemDescriptor.Beyond(Seed, save.legacyRoute));
                 PreparedSystem = null;
                 foreach (var _ in Load(system, factory?.world)) { }
             }
@@ -1029,6 +1062,13 @@ namespace Infinigame
                 if (link.Hosting) { TickOtherEncounters(); SaveKills(); }
                 save.clock = System.Clock;
             }
+            if (Player.flying && Player.ShipLost && Challenge != Difficulty.Creative)
+            {
+                Player.Eject();
+                Progression.experience = 0;
+                Write();
+                Notify("EJECTED   ·   UNSPENT XP LOST   ·   RECALL A REPLACEMENT SHIP");
+            }
             if (Player.Dead && !Dead) Die();
         }
 
@@ -1077,6 +1117,11 @@ namespace Infinigame
         // from now on, they are made whole, and the next begins.
         void GainExperience(int amount)
         {
+            if (amount <= 0) return;
+            Player.energy = math.min(Player.MaxEnergy, Player.energy + Progression.EnergyForXP(amount));
+            float repair = Progression.RepairForXP(amount);
+            if (Player.health > 0) Player.health = math.min(Player.MaxHealth, Player.health + repair);
+            if (Player.hull > 0) Player.hull = math.min(Player.MaxHull, Player.hull + repair);
             Progression.experience += amount;
             if (Stage <= Campaign.FirstBurrow && Progression.level == 1)
                 Progression.experience = math.min(Progression.experience, Progression.Required);
@@ -1091,11 +1136,10 @@ namespace Infinigame
                 if (Suit.Modules.Contains(gear) && Suit.Fits(save.kit, fitted)) Player.fitted = fitted;
             }
             Player.kit = save.kit;
-            Player.energy = Player.Powered ? Suit.Capacity : 3;
+            Player.energy = Player.Powered ? Player.MaxEnergy : 3;
             save.fitted = Player.fitted;
             if (Stage == Campaign.FirstBurrow && Progression.level == 1)
                 Progression.experience = Progression.Required;
-            save.checkpoint = Progression.Copy();
         }
 
         public void Advance()
@@ -1107,7 +1151,7 @@ namespace Infinigame
             }
             if (save.stage >= Campaign.Won) return;
             var done = Mission;
-            string spoils = Campaign.Spoils(save.stage);
+            string spoils = Campaign.Spoils(MissionIndex(Stage));
             bool crewed = Hermit.Aboard;
             if (link.Hosting && done.count > 0)
                 for (int i = 1; i < crewBooks.Length; i++)
@@ -1120,11 +1164,10 @@ namespace Infinigame
             if (Outpost.World >= 0) Presence.Liberate(Outpost.World);
             save.stage++;
             if (done.count > 0 && save.stage - 1 != Campaign.FirstBurrow) GainExperience(20);
-            save.checkpoint = Progression.Copy();
             if (Stage == Campaign.Won && MoonYard is Colony yard) Fall.moon = yard.world;
             Frontier.Settle();
             Player.health = Player.MaxHealth;
-            Player.hull = Player.MaxHull;
+            if (!Player.ShipLost) Player.hull = Player.MaxHull;
             Notify(save.stage == Campaign.Won ? "CITADEL DESTROYED · LAND ON ANY MOON TO BUILD ENGINES"
                 : spoils.Length == 0 ? "DAYLIGHT  ·  A ROBOT IS CALLING NEAR BY"
                 : $"{done.name.ToUpperInvariant()}  ·  YOU HAVE {spoils}{(Hermit.Aboard && !crewed ? $"  ·  {Hermit.Name.ToUpperInvariant()} FLIES WITH YOU NOW  ·  {DeviceControls.Key("RETURN", "LT + LEFT", "TOOLS › ROBOT", "WRIST ROBOT")} TO TALK" : "")}");
@@ -1202,7 +1245,7 @@ namespace Infinigame
                 var front = Frontier.State(yard.world, yard.region);
                 front.aliens = front.alienShips = 0;
             }
-            save.kit = Campaign.Kit(save.stage);
+            save.kit = Campaign.Kit(save.stage, save.Route);
             save.fitted = -1;
             Begin();
             Write();
@@ -1263,7 +1306,7 @@ namespace Infinigame
             {
                 occupiedSlots[slot] = File.Exists(SlotPath(slot));
                 var held = !occupiedSlots[slot] ? null : slot == Slot ? save : Read(slot);
-                return $"SLOT {slot + 1}   ·   {(held == null ? "NEW GAME" : held.stage >= Campaign.Won ? "THE SYSTEM IS FREE" : Campaign.Missions[held.stage].name.ToUpperInvariant())}"
+                return $"SLOT {slot + 1}   ·   {(held == null ? "NEW GAME" : SlotMission(held.depth, held.stage).ToUpperInvariant())}"
                     + (held != null && held.depth > 1 ? $"   ·   DEPTH {held.depth}" : "");
             }).ToArray();
             Selected = math.clamp(Selected, 0, Items.Length - 1);
@@ -1272,6 +1315,7 @@ namespace Infinigame
         // Back a page of the menu, to the item that led away from it.
         void Back()
         {
+            if (Page == NewDifficulty && PlusUnlocked) { Page = NewMode; Selected = plus ? 1 : 0; return; }
             if (Confirming && pending == "delete") { Confirming = false; Selected = pendingSlot; DeleteSelected = false; return; }
             if (Page == NamePage)
             {
@@ -1319,7 +1363,7 @@ namespace Infinigame
             Slot = slot;
             GodMode = false;
             save = Read(slot);
-            if (difficulty.HasValue) save.difficulty = difficulty.Value;
+            if (difficulty.HasValue) StartNew(difficulty.Value);
             DesktopControls.Sensitivity = save.look;
             // the slot played last is the one written last
             Write(checkpoint: false);
@@ -1401,18 +1445,32 @@ namespace Infinigame
             }
             if (Levelling)
             {
-                if (Selected < Progression.ranks.Length) { upgrade = (Upgrade)Selected; return; }
-                if (!upgrade.HasValue || !Progression.Improve(upgrade.Value)) return;
+                if (Page == "Level up")
+                {
+                    if (Selected < Progression.ranks.Length) { upgrade = (Upgrade)Selected; return; }
+                    if (!upgrade.HasValue) return;
+                    offers = Progression.Offers(Seed, Player.kit);
+                    Page = ChoosePerk; Selected = 0;
+                    return;
+                }
+                if (Page == ChoosePerk)
+                {
+                    perk = Selected < offers.Length ? offers[Selected] : (Perk?)null;
+                    if (perk.HasValue && Progression.perks.Count == Progression.Slots)
+                    { Page = ReplacePerk; Selected = 0; return; }
+                }
+                else if (Selected == Progression.Slots) { Page = ChoosePerk; Selected = 0; return; }
+                if (!Progression.Improve(upgrade.Value, perk, Selected)) return;
+                Page = "Level up";
                 Feats?.Record(Feat.FieldTested, Progression.level);
                 Feats?.Record(Feat.Specialist, Progression.ranks.Max());
                 Feats?.Record(Feat.AllRounder, Progression.ranks.Count(rank => rank > 0));
                 Player.health = Player.MaxHealth;
-                Player.hull = Player.MaxHull;
+                if (!Player.ShipLost) Player.hull = Player.MaxHull;
                 Player.energy = Player.MaxEnergy;
                 Battle.Rearm();
                 upgrade = null;
                 Selected = 0;
-                if (Outpost.SiteCleared) save.checkpoint = Progression.Copy();
                 Write();
                 if (!Progression.Pending) Resume();
                 return;
@@ -1422,13 +1480,23 @@ namespace Infinigame
                 Escorts.order = (EscortOrder)(((int)Escorts.order + 1) % 3);
                 Write(); return;
             }
+            if (Page == NewMode && Selected < 2)
+            {
+                plus = Selected == 1;
+                Page = NewDifficulty; Selected = pending == "new" ? (int)Challenge : (int)Difficulty.Normal;
+                return;
+            }
             if (Page == NewDifficulty && Selected < (int)Difficulty.Realistic + 1)
             {
                 var difficulty = (Difficulty)Selected;
                 Page = null; Title = false; Began = Time.unscaledTime;
                 if (pending == "new")
                 {
-                    save.usedCheats = GodMode = false; save.difficulty = difficulty; Forfeit(); StartCoroutine(LoadExpedition(false));
+                    CloseNearby();
+                    GodMode = false;
+                    save = new Save { version = SaveVersion, runs = save.runs + 1,
+                        seed = math.hash(new uint2(save.seed, (uint)save.runs + 1)) % 1000000u + 1u };
+                    StartNew(difficulty); Write(); StartCoroutine(LoadExpedition(false));
                 }
                 else Switch(pendingSlot, difficulty);
                 pending = null; return;
@@ -1445,7 +1513,7 @@ namespace Infinigame
                     if (pendingSlot == Slot) { save = new Save { version = SaveVersion, kit = Campaign.Kit(0) }; Enter(); }
                     ShowTitle(); return;
                 }
-                if (pending == "new") { Page = NewDifficulty; Selected = (int)Challenge; return; }
+                if (pending == "new") { ChooseStart(); return; }
                 if (pending == "slot") { Title = false; Switch(pendingSlot); return; }
                 Time.timeScale = 1;
 #if UNITY_EDITOR
@@ -1539,7 +1607,7 @@ namespace Infinigame
                 }
                 if (!File.Exists(SlotPath(Selected)))
                 {
-                    pending = "slot"; pendingSlot = Selected; Page = NewDifficulty; Selected = (int)Difficulty.Normal; return;
+                    pending = "slot"; pendingSlot = Selected; ChooseStart(); return;
                 }
                 // A saved slot resumes without confirmation.
                 Title = false;
@@ -1630,12 +1698,14 @@ namespace Infinigame
         public void NextSystem()
         {
             if (guest) return;
+            PartyObjective(Feat.DifferentSky);
             ResetPartyMission();
             Title = false;
             save.seed++;
             save.depth++;
+            save.legacyRoute = false;
             save.stage = Campaign.Tower;
-            save.kit |= Campaign.Kit(save.stage);
+            save.kit |= Campaign.Kit(save.stage, save.Route);
             save.kit &= ~(1 << (int)Gear.GateParts);
             save.gate = false;
             save.clock = 0;
@@ -1664,47 +1734,36 @@ namespace Infinigame
                 Hermit.Remark(Wording("newSystem").Replace("{star}", System.Descriptor.bodies[0].name).Replace("{world}", System.Descriptor.bodies[Campaign.World(System.Descriptor, Campaign.Tower)].name));
         }
 
-        // Killed. Nothing is lost but the mission in hand, which begins again.
         void Die()
         {
             Dead = true;
-            if (guest || link.Hosting) { Selected = 0; Epitaph = Player.Cause; Tally = "REJOIN YOUR EXPEDITION"; return; }
+            Progression.experience = 0;
+            if (guest || link.Hosting) { Write(); Selected = 0; Epitaph = Player.Cause; Tally = "XP LOST · REJOIN YOUR EXPEDITION"; return; }
             save.deaths++;
-            save.progression = save.checkpoint.Copy();
             if (!Outpost.SiteCleared) save.ruins.RemoveAll(ruin => ruin.stage == Stage);
             if (!Outpost.SiteCleared && Outpost.World >= 0) Frontier.State(Outpost.World, Outpost.World == SolarSystemDescriptor.Home ? Stage - Campaign.FirstBurrow : 0).mindDead = false;
             Write();
             Selected = 0;
             Epitaph = Player.Cause;
-            Tally = save.stage >= Campaign.Won ? "YOU KEEP ALL YOU HAVE WON" : $"{Mission.name.ToUpperInvariant()} BEGINS AGAIN   ·   YOU KEEP ALL YOU HAVE WON";
+            Tally = "UNSPENT XP LOST   ·   LEVELS AND PERKS KEPT";
             Time.timeScale = 0f;
             Sounds.Boom(1f, true);
         }
 
-        // Gives up the whole game for a new one, in a new system, with nothing.
-        void Forfeit()
+        void ChooseStart()
         {
-            CloseNearby(); save.party = null; save.partyId = null; save.guests = null;
-            save.missionReset = save.mends = save.refits = 0;
-            save.seed = math.hash(new uint2(save.seed, (uint)++save.runs)) % 1000000u + 1u;
-            save.depth = 1;
-            save.shortEarthRoute = save.longEarthRoute = false;
-            save.deaths = 0; save.escorts = new EscortOrders();
-            save.stage = save.kit = 0;
-            save.version = SaveVersion;
-            save.progression = new Progression(); save.checkpoint = new Progression();
-            save.journal.Clear();
-            save.fitted = -1;
-            save.clock = 0;
-            save.gate = false;
-            save.fall = new Moonfall();
-            save.presence = new Presence();
-            save.colonies.Clear();
-            save.cargo = new Colony { world = -1, robots = 0 };
-            save.ruins.Clear();
-            save.talk.Clear();
-            save.wording.Clear();
-            Write();
+            plus = false;
+            Page = PlusUnlocked ? NewMode : NewDifficulty;
+            Selected = PlusUnlocked ? 0 : pending == "new" ? (int)Challenge : (int)Difficulty.Normal;
+        }
+
+        void StartNew(Difficulty difficulty)
+        {
+            save.difficulty = difficulty;
+            if (!plus || !PlusUnlocked) return;
+            save.depth = 2;
+            save.stage = Campaign.Tower;
+            save.kit = Campaign.Kit(Campaign.Citadel);
         }
 
         // Starts the mission the save now holds, from where it begins.
@@ -1721,7 +1780,7 @@ namespace Infinigame
         {
             save.journal.Add(entry);
             Feats?.Record(Feat.FieldNotes, save.journal.Count);
-            GainExperience(15);
+            GainExperience(Progression.DiscoveryXP);
             Sounds.Chime();
             Write();
         }

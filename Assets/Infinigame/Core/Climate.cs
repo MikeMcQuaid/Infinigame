@@ -33,27 +33,31 @@ namespace Infinigame.Core
         public static float Sunlit(float au)
         {
             float size = math.min(1f, SunRadius / au);
-            return Photosphere * math.pow((1f - math.sqrt(1f - size * size)) / 2f, 0.25f);
+            // Avoid rounding the sunlight of distant worlds down to zero.
+            return Photosphere * math.pow(size * size / (2f * (1f + math.sqrt(1f - size * size))), 0.25f);
         }
 
         // How hot it is at a point given in a body's own frame.
         public static float At(SolarSystemDescriptor system, int index, float3 position, double time)
         {
             var body = system.bodies[index];
+            float distance = math.length(position);
+            if (body.kind == BodyKind.Sun && distance <= body.radius)
+                return math.lerp(body.heat, 15000000f, math.square(1 - distance / body.radius));
             float3 sun = system.ToLocal(index, time, system.PositionAt(0, time));
-            float space = Sunlit(Au(system, math.distance(position, sun))), distance = math.length(position), extra = 0;
+            float space = Sunlit(Au(system, math.distance(position, sun))), extra = 0;
             for (int i = 1; i < system.bodies.Length; i++)
             {
                 var star = system.bodies[i];
                 if (star.kind != BodyKind.Sun) continue;
                 float3 light = system.ToLocal(index, time, system.PositionAt(i, time));
-                float warmth = Sunlit(Au(system, math.distance(position, light))) * math.sqrt(star.radius / system.bodies[0].radius);
+                float warmth = Sunlit(Au(system, math.distance(position, light) * system.bodies[0].radius / star.radius)) * star.heat / Photosphere;
                 extra += math.pow(warmth, 4);
             }
             space = math.pow(math.pow(space, 4) + extra, 0.25f);
-            if (body.kind == BodyKind.Sun || body.kind == BodyKind.Station || distance < 1e-3f) return space;
-
-            float3 up = position / distance;
+            // Blend from the temperature of an illuminated hull to the photosphere.
+            if (body.kind == BodyKind.Sun)
+                return math.lerp(body.heat, space, math.smoothstep(body.radius, 1.2f * body.radius, distance));
             if (body.kind == BodyKind.Gas)
             {
                 // cold at the cloud tops, and hotter by the metre below them, as the real giants are:
@@ -62,6 +66,8 @@ namespace Infinigame.Core
                 return depth > 0f ? body.heat + 30000f * math.pow(depth, 0.7f) : math.lerp(body.heat, space, math.smoothstep(0f, 0.4f * body.radius, distance - body.radius));
             }
 
+            if (body.kind == BodyKind.Station || distance < 1e-3f) return space;
+            float3 up = position / distance;
             float ground = Ship.Surface(body, up), height = distance - ground;
             // warmest a little after midday, coldest before dawn; air evens the two out, and its absence does the opposite
             float surface = body.heat + body.swing * (2f * math.smoothstep(-0.3f, 0.7f, math.dot(up, math.normalizesafe(sun))) - 1f);

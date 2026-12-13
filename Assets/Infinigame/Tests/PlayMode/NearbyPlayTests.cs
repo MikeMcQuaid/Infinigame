@@ -455,9 +455,15 @@ namespace Infinigame.Tests
             using var peer = new NearbyLink();
             Welcome world = null;
             bool sixRays = false, explosion = false;
+            float damage = 0;
             peer.Message += (_, message) => {
                 if (message[0] == 'W') world = JsonUtility.FromJson<Welcome>(message.Substring(1));
-                if (message[0] == 'V') sixRays |= JsonUtility.FromJson<RayBundle>(message.Substring(1)).sweep?.Length == 6;
+                if (message[0] == 'V')
+                {
+                    var volley = JsonUtility.FromJson<RayBundle>(message.Substring(1));
+                    sixRays |= volley.sweep?.Length == 6;
+                    if (volley.bolts?.Length > 0) damage = volley.bolts[0].damage;
+                }
                 if (message[0] == 'I') explosion |= JsonUtility.FromJson<ImpactReport>(message.Substring(1)).kind == Game.Impact.Nuke;
             };
             peer.Join("127.0.0.1");
@@ -472,9 +478,11 @@ namespace Infinigame.Tests
             yield return Press(new Controls { fire = true });
             yield return Exchange(peer, () => sixRays);
             pilot.flying = true;
+            pilot.perks.Add(Perk.GlassCannon);
             peer.Send(0, "P" + JsonUtility.ToJson(pilot));
             peer.Send(0, "S" + JsonUtility.ToJson(new NetworkShot { world = Home, slot = Combat.Arms.Length + Array.FindIndex(Combat.Guns, gun => gun.needs == Gear.Nukes), from = pilot.at, aim = -up }));
             yield return Exchange(peer, () => explosion);
+            Assert.AreEqual(Combat.Guns.Last().damage * 1.4f, damage, 0.01f);
         }
         [UnityTest]
         public IEnumerator NearbyObserversSeeEverySuitAndShipWeapon()

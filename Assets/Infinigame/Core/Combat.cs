@@ -231,7 +231,8 @@ namespace Infinigame.Core
         public static float Graze(float impact, float hull) => math.min(math.min(2f + 0.1f * impact, 10f), math.max(0f, hull - 5f));
 
         // Hull or health lost each second to heat past what it can take, both in kelvin.
-        public static float Scorch(float kelvin, float limit) => math.max(0f, kelvin - limit) * 0.04f;
+        public static float Scorch(float kelvin, float limit, BodyKind kind = BodyKind.Rock) =>
+            math.max(0f, kelvin - limit) * (kind == BodyKind.Sun ? 0.0005f : 0.04f);
 
         // size is how big a target the foe is: a raider or a drone has its own, the base takes its station's.
         public static Foe Spawn(FoeKind kind, float3 position, float3 facing, int depth, uint seed, float size = 0f, MotileCaste caste = MotileCaste.Stalker) => new Foe

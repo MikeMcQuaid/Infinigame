@@ -53,7 +53,7 @@ namespace Infinigame
                 rows.AddRange(new[] { "wake", "rescue", "optics", "legs", "fighter" });
             if (game.Depth > 1) rows.Insert(0, "newSystem");
             rows.AddRange(unlock.Where(item => item.Value == stage || item.Value == stage + 1).Select(item => item.Key));
-            foreach (var mission in Campaign.Missions.Skip(Math.Min(stage, Campaign.Citadel)).Take(2))
+            foreach (var mission in Enumerable.Range(Math.Min(stage, Campaign.Citadel), 2).Where(i => i <= Campaign.Citadel).Select(game.MissionAt))
             { rows.Add(mission.brief); rows.Add(mission.task); }
             rows.AddRange(unlock.Where(item => item.Value < stage).Select(item => item.Key));
             foreach (var world in game.System.Descriptor.bodies)

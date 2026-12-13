@@ -9,7 +9,7 @@ namespace Infinigame.Core
     {
         public float2 move; // x strafe, y forward
         public float yaw; // radians to turn this step, positive to the right
-        public bool jump, sprint; // holding jump in the air fires the jetpack
+        public bool jump, sprint, sprinter; // holding jump in the air fires the jetpack
         public bool space;
         public bool levelFlight; // steer along the horizon and lift away from the body
         public float lift;
@@ -54,8 +54,8 @@ namespace Infinigame.Core
 
         public static void Step(ref WalkerState s, in WalkerInput input, BodyDescriptor body, float dt)
         {
-            float3 up = math.normalize(s.position);
-            s.forward = math.normalize(Project(math.rotate(quaternion.AxisAngle(up, input.yaw), s.forward), up));
+            float3 up = math.normalizesafe(s.position, math.up());
+            s.forward = math.normalizesafe(Project(math.rotate(quaternion.AxisAngle(up, input.yaw), s.forward), up), math.normalizesafe(math.cross(up, math.up()), math.forward()));
             float2 move = input.move / math.max(1f, math.length(input.move));
             // a bike has no sideways, and backs up only slowly
             if (input.riding) move = new float2(0f, math.max(move.y, -0.25f));
@@ -66,16 +66,16 @@ namespace Infinigame.Core
             float3 aimForward = s.forward * math.cos(input.pitch) + up * math.sin(input.pitch);
             // The tracked stick is already mapped to a horizontal heading by the controller.
             float3 steering = input.levelFlight ? heading : aimForward * move.y + math.cross(up, s.forward) * move.x;
-            if (input.space && s.landing == SuitLanding.Off && !input.bare && !input.riding)
+            if (body.kind is BodyKind.Sun or BodyKind.Gas || input.space && s.landing == SuitLanding.Off && !input.bare && !input.riding)
             {
                 float3 wish = steering + (input.jump ? (input.levelFlight ? up : aimForward) : up * input.lift);
                 wish /= math.max(1, math.length(wish));
-                s.velocity = MoveTowards(s.velocity, wish * (input.sprint ? 65 : 28), 22 * dt);
+                if (!input.bare) s.velocity = MoveTowards(s.velocity, wish * (input.sprint ? 65 : 28), 22 * dt);
                 s.position += s.velocity * dt;
                 s.grounded = false; s.swimming = false;
-                up = math.normalize(s.position);
+                up = math.normalizesafe(s.position, up);
                 s.height = math.length(s.position) - body.GroundRadius(up);
-                if (s.height <= 0)
+                if (s.height <= 0 && body.kind == BodyKind.Rock)
                 {
                     s.position -= up * s.height; s.height = 0;
                     s.velocity -= up * math.min(0, math.dot(s.velocity, up));
@@ -102,7 +102,7 @@ namespace Infinigame.Core
             else if (s.grounded)
             {
                 // climbing costs up to two fifths of your pace, going down costs nothing
-                float pace = (input.riding ? Tuning.BikeSpeed : input.sprint ? Tuning.SprintSpeed : Tuning.WalkSpeed) * (1f - 0.4f * math.saturate(math.dot(heading, -s.ground) / 0.9f));
+                float pace = (input.riding ? Tuning.BikeSpeed : input.sprint ? Tuning.SprintSpeed * (input.sprinter ? 1.5f : 1) : Tuning.WalkSpeed) * (1f - 0.4f * math.saturate(math.dot(heading, -s.ground) / 0.9f));
                 if (s.swimming) pace *= 0.65f;
                 // a jump taken the moment the ground is touched keeps all the speed the leap before it had
                 if (!input.jump) s.velocity = MoveTowards(level, heading * pace, (input.riding ? BikeAcceleration : Acceleration) * dt);
@@ -146,7 +146,7 @@ namespace Infinigame.Core
             s.position += s.velocity * dt;
             up = math.normalize(s.position);
             float gap = math.length(s.position) - body.GroundRadius(up);
-            bool touching = gap <= 0f || (s.grounded && !jumped && gap < StepDown);
+            bool touching = body.kind == BodyKind.Rock && (gap <= 0f || (s.grounded && !jumped && gap < StepDown));
             s.height = touching ? 0f : gap;
             if (touching || s.swimming) s.landing = SuitLanding.Off;
             if (touching)

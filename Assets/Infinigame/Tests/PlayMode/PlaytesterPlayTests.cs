@@ -137,6 +137,8 @@ namespace Infinigame.Tests
             Assert.Greater(math.distance(Player.Position, at), 8, "Leave the launch berth clear");
             Player.flying = true;
             Player.Hurt(10000, "Lost ship"); yield return null;
+            Assert.IsFalse(game.Dead || Player.flying);
+            Player.Hurt(10000, "Lost suit after ejection"); yield return null;
             yield return Press(new Controls { confirm = true });
             Assert.IsTrue(Player.flying && Player.ship.landed);
             Assert.Less(math.distance(Player.ship.position, at), 5);
@@ -275,7 +277,7 @@ namespace Infinigame.Tests
             Player.Hurt(10000, "test");
             yield return null;
             Assert.IsTrue(game.Dead); Assert.Less(game.Pressure, before);
-            Assert.AreEqual(0, game.Progression.experience, "The death save must restore the checkpoint even if the player quits before retrying");
+            Assert.AreEqual(0, game.Progression.experience, "The death save must clear unspent XP before retrying");
             float after = game.Pressure;
             yield return Press(new Controls { confirm = true });
             Assert.IsFalse(game.Buried);

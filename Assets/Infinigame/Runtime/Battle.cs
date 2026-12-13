@@ -830,7 +830,7 @@ namespace Infinigame
                     if (credited || !string.IsNullOrEmpty(foe.finisher)) War.Kill(front, foe.kind == FoeKind.Raider);
                     else if (foe.kind == FoeKind.Raider) front.alienShips = math.max(0, front.alienShips - 1);
                     else front.aliens = math.max(0, front.aliens - 1);
-                    if (credited && string.IsNullOrEmpty(foe.finisher) && weapon.rail) { player.health = math.min(player.MaxHealth, player.health + 8); player.hull = math.min(player.MaxHull, player.hull + 8); }
+                    if (credited && string.IsNullOrEmpty(foe.finisher) && weapon.rail) { player.health = math.min(player.MaxHealth, player.health + 8); if (!player.ShipLost) player.hull = math.min(player.MaxHull, player.hull + 8); }
                     if (!string.IsNullOrEmpty(foe.finisher)) game.CreditGuest(foe);
                     else if (!foe.friendly) game.Feats?.Kill(foe.finishingWeapon, foe.kind == FoeKind.Raider && !foe.stationary, foe.hitByPilot && foe.wingmateKill);
                     game.Award(foe.kind, credited && string.IsNullOrEmpty(foe.finisher));

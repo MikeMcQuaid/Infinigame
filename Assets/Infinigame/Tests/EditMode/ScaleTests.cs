@@ -256,6 +256,34 @@ namespace Infinigame.Tests
         }
 
         [Test]
+        public void TemperaturesRiseFromTheVisibleSurfaceToTheCentre()
+        {
+            foreach (var i in Solar.Planets.Where(i => Solar.bodies[i].kind == BodyKind.Gas).Prepend(0))
+            {
+                var body = Solar.bodies[i];
+                float At(float radius) => Climate.At(Solar, i, new float3(0, radius * body.radius, 0), Time);
+                Assert.AreEqual(body.heat, At(1), 1, body.name);
+                Assert.Greater(At(0.99f), At(1));
+                Assert.Greater(At(0.5f), At(0.99f));
+                Assert.Greater(At(0), At(0.5f));
+                Assert.Greater(Combat.Scorch(At(0.5f), Climate.HullLimit, body.kind), Combat.Scorch(At(0.99f), Climate.HullLimit, body.kind));
+            }
+        }
+
+        [TestCase(BodyKind.Sun)]
+        [TestCase(BodyKind.Gas)]
+        public void ShipsFlyThroughStarsAndGiantsWithoutLanding(BodyKind kind)
+        {
+            var body = Solar.bodies.First(b => b.kind == kind);
+            var ship = new ShipState { position = new float3(0, 0, -body.radius - 5), rotation = quaternion.identity };
+            for (int i = 0; i < 60 * 220 && ship.position.z < body.radius; i++)
+                Ship.Step(ref ship, new ShipInput { thrust = new float3(0, 0, 1) }, body, true, World.Dt);
+            Assert.GreaterOrEqual(ship.position.z, body.radius);
+            Assert.IsFalse(ship.landed);
+            Assert.AreEqual(0, ship.impact);
+        }
+
+        [Test]
         public void GiantsAreColdOnTopAndHellBelow()
         {
             foreach (int planet in Solar.Planets.Where(planet => Solar.bodies[planet].kind == BodyKind.Gas))

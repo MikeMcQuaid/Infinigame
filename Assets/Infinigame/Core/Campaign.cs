@@ -40,7 +40,16 @@ namespace Infinigame.Core
         public static Mission[] Missions { get; internal set; } = Array.Empty<Mission>();
 
         // Everything won by the missions before this one, as a set of bits.
-        public static int Kit(int stage) => Missions.Take(stage).SelectMany(mission => mission.wins).Aggregate(1 << (int)Gear.Suit, (kit, gear) => kit | 1 << (int)gear);
+        public static int Kit(int stage, uint? route = null) => Enumerable.Range(0, math.min(stage, Missions.Length)).SelectMany(i => Missions[MissionIndex(i, route)].wins)
+            .Aggregate(1 << (int)Gear.Suit, (kit, gear) => kit | 1 << (int)gear);
+
+        public static int MissionIndex(int stage, uint? route)
+        {
+            if (!route.HasValue || stage < Tower || stage >= Citadel) return stage;
+            // Consecutive systems reverse the order and start at a seeded point in the cycle.
+            int first = (int)(math.hash(new uint2(route.Value, 0x87B3u)) % 3);
+            return Tower + (first + (stage - Tower) * (1 + (int)(route.Value & 1))) % 3;
+        }
 
         public static bool Has(int kit, Gear gear) => (kit & 1 << (int)gear) != 0;
 
@@ -73,9 +82,7 @@ namespace Infinigame.Core
             if (stage == Citadel) return Array.FindIndex(system.bodies, body => body.kind == BodyKind.Station);
             if (!system.generated) return Array.FindIndex(system.bodies, body => body.name == Missions[stage].world);
             if (stage < Tower) return SolarSystemDescriptor.Home;
-            if (stage == Tower) return Array.FindIndex(system.bodies, body => body.orbit.parent == SolarSystemDescriptor.Home);
-            var worlds = Enumerable.Range(1, system.bodies.Length - 1).Where(i => system.bodies[i].kind == BodyKind.Rock && i != SolarSystemDescriptor.Home && i != World(system, Tower)).ToArray();
-            return worlds[(stage - Tower - 1) % worlds.Length];
+            return system.destinations[stage - Tower];
         }
 
         // The spot on that body's ground where the mission is. On the home world they lead away

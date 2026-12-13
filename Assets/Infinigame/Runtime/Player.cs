@@ -26,7 +26,7 @@ namespace Infinigame
         [NonSerialized] public bool captive;
         // Where the mission leads on this world, if it does, for the map of it to take in.
         [NonSerialized] public float3 beacon;
-        // What is left of the player's suit and of the ship's hull. Either at nothing is the end of them.
+        // What is left of the suit and hull. The suit survives ejection.
         [NonSerialized] public float health = Full, hull = Full;
         // Everything won so far, as Campaign's bits: it decides what the player can carry, ride and fly.
         [NonSerialized] public int kit;
@@ -70,7 +70,7 @@ namespace Infinigame
         }
         float3 climbOffset;
         Transform exhaust, engines, packLights, chestLights;
-        public bool InSpace => math.length(Position) > Body.radius * Shapes.AirTop(Body);
+        public bool InSpace => Body.kind is BodyKind.Sun or BodyKind.Gas || math.length(Position) > Body.radius * Shapes.AirTop(Body);
         // which of its weapons the ship has live, and which the player has in hand
         int gun, arm;
         readonly List<float4> worlds = new List<float4>();
@@ -113,12 +113,13 @@ namespace Infinigame
         // Where the copilot sits, in a ship that has such a seat.
         public Transform Seat => model.Find("Cockpit/Copilot");
         public bool ShipOverhead => game.Stage <= Campaign.Recovery && system.Reference == SolarSystemDescriptor.Home && !Has(Gear.Ship);
-        public bool NearShip => (Has(Gear.Ship) || captive && Has(Gear.Orbiter)) && math.distance(walker.position, ship.position) < BoardingRange;
+        public bool ShipLost => hull <= 0 && Has(Gear.Ship);
+        public bool NearShip => !ShipLost && (Has(Gear.Ship) || captive && Has(Gear.Orbiter)) && math.distance(walker.position, ship.position) < BoardingRange;
 
         public bool Has(Gear gear) => Campaign.Has(Suit.Modules.Contains(gear) ? fitted : kit, gear);
-        public float MaxEnergy => Suit.Capacity + (Has(Gear.Capacitor) ? 50 : 0);
-        public float MaxHealth => (Full + (Has(Gear.Armour) ? 50f : 0f)) * game.Progression.Toughness;
-        public float MaxHull => (Full + (Has(Gear.Plating) ? 50f : 0f) + (Has(Gear.Bulkheads) ? 100f : 0f)) * game.Progression.Toughness;
+        public float MaxEnergy => Suit.Capacity + (Has(Gear.Capacitor) ? 50 : 0) + game.Progression.ExtraEnergy;
+        public float MaxHealth => (Full + (Has(Gear.Armour) ? 50f : 0f)) * game.Progression.SuitStrength;
+        public float MaxHull => (Full + (Has(Gear.Plating) ? 50f : 0f) + (Has(Gear.Bulkheads) ? 100f : 0f)) * game.Progression.HullStrength;
 
         // The world the autopilot is flying to, or -1.
         public int Destination { get; private set; } = -1;
@@ -145,6 +146,7 @@ namespace Infinigame
                     weapon.damage *= game.Progression.Damage;
                     weapon.period /= weapon.homing > 0 ? game.Progression.Recovery : game.Progression.Rate;
                     weapon.charge /= game.Progression.Rate;
+                    weapon = Progression.Modify(weapon, game.Progression.perks, math.length(Velocity));
                 }
                 return weapon;
             }
@@ -165,7 +167,7 @@ namespace Infinigame
         public float HurtAt { get; private set; } = float.MinValue;
         // The heat the suit, or in flight the hull, can stand.
         public float HeatLimit => flying ? Climate.HullLimit + (Has(Gear.Plating) ? 300f : 0f) : Has(Gear.Suit) ? Suit.HeatLimit : Climate.SuitLimit;
-        public bool Dead => (health <= 0f || hull <= 0f) && game?.Challenge != Difficulty.Creative;
+        public bool Dead => health <= 0f && game?.Challenge != Difficulty.Creative;
         // In the pilot's seat, looking out through the canopy.
         public bool Seated => flying && (!chase || game.Fall.active || game.Frontier.Whiteout > 0) && !SystemView;
         public bool ThirdPerson => !flying && chase && !DeviceControls.VR;
@@ -280,18 +282,28 @@ namespace Infinigame
             flying = true;
         }
 
+        public void Eject()
+        {
+            game.WeaponImpact(Game.Impact.Explosion, ship.position, size: 9, velocity: ship.velocity);
+            game.Sounds.Boom(1f, true);
+            float3 up = math.normalizesafe(ship.position, math.up());
+            float3 facing = Walker.Project(math.forward(ship.rotation), up);
+            walker = new WalkerState { position = ship.position, velocity = ship.velocity,
+                forward = math.normalizesafe(facing, math.normalizesafe(math.cross(up, math.rotate(ship.rotation, math.up())), math.forward())) };
+            if (game.Progression.perks.Contains(Perk.EscapePod)) { health = MaxHealth; energy = MaxEnergy; }
+            hull = pitch = 0;
+            Destination = -1;
+            flying = landing = ship.landed = recall = false;
+        }
+
         // Takes this much off the hull in flight, or off the player on foot, and remembers why.
         public void Hurt(float amount, string cause)
         {
             if (game.GodMode || game.Fall.active || amount <= 0f || Dead) return;
-            amount = Combat.Incoming(amount, game.Challenge);
+            amount = Combat.Incoming(amount, game.Challenge) * game.Progression.Incoming(math.length(Velocity),
+                flying ? hull / MaxHull : health / MaxHealth, energy, cloaked);
             if (flying) hull -= amount;
-            else
-            {
-                float absorbed = Has(Gear.Armour) ? math.min(energy, amount * 0.65f) : 0;
-                energy -= absorbed;
-                health -= amount - absorbed;
-            }
+            else game.Progression.HitSuit(ref health, ref energy, amount, Has(Gear.Armour));
             if (game.Challenge == Difficulty.Creative)
             {
                 health = math.max(1, health);
@@ -325,6 +337,13 @@ namespace Infinigame
             if (!flying)
             {
                 if (!CanRecall) return captive ? "CLIMB ABOVE THE ATMOSPHERE TO ESTABLISH THE SHIP LINK" : "NO SHIP LINK";
+                if (ShipLost)
+                {
+                    float3 up = math.normalizesafe(walker.position, math.up());
+                    ship = new ShipState { position = walker.position + up * 40, velocity = walker.velocity,
+                        rotation = quaternion.LookRotationSafe(walker.forward, up) };
+                    hull = MaxHull;
+                }
                 recall = true;
                 game.Hermit.Remark(InSpace ? game.Wording("recallOrbit") : game.Wording("recallGround"));
                 return $"SHIP INBOUND · HOLD POSITION · {DeviceControls.Use} TO BOARD";
@@ -446,12 +465,13 @@ namespace Infinigame
                     }
                 }
             }
+            bool atColony = game.Progression.perks.Contains(Perk.Engineer) && game.Settlement != null;
             bool suitLanding = walker.landing != SuitLanding.Off;
-            float jetDraw = suitLanding ? 2f : Has(Gear.Orbiter) ? 3f : 10f;
+            float jetDraw = (suitLanding ? 2f : Has(Gear.Orbiter) ? 3f : 10f) * game.Progression.ThrustCost;
             bool firingJets = !flying && Has(Gear.Thrusters) && (suitLanding ? energy >= jetDraw * frame
                 : c.jump || !walker.grounded && (c.move.sqrMagnitude > 0 || InSpace && c.lift != 0));
             bool boosting = flying && !Autopilot && !landing && c.sprint && (c.move.sqrMagnitude > 0 || c.lift != 0);
-            if (Powered && !firingJets && !boosting) energy = math.min(MaxEnergy, energy + Suit.Recharge * game.Progression.Energy * frame);
+            if (Powered) energy = math.min(MaxEnergy, energy + Suit.Recharge * game.Progression.Recharge(firingJets || boosting) * frame);
             if (cloaked && !Suit.Spend(ref energy, 18 * frame)) cloaked = false;
             float3 before = Position;
             var bodies = system.Descriptor.bodies;
@@ -484,20 +504,24 @@ namespace Infinigame
                             : Core.Autopilot.Step(ref ship, centre, drift, Core.Autopilot.Standoff(bodies[Destination]), worlds, dt);
                         if (arrived) Destination = -1;
                         // whatever its course, it never takes the ship into the ground
-                        float3 over = math.normalize(ship.position);
-                        ship.position = over * math.max(math.length(ship.position), Ship.Floor(Body, over) + Ship.Clearance + 2f);
+                        if (Body.kind == BodyKind.Rock)
+                        {
+                            float3 over = math.normalize(ship.position);
+                            ship.position = over * math.max(math.length(ship.position), Ship.Floor(Body, over) + Ship.Clearance + 2f);
+                        }
                     }
                 }
                 else
                 {
                     var input = new ShipInput
                     {
-                        thrust = thrust, boost = boosting && Suit.Spend(ref energy, 10 * frame), land = landing,
+                        afterburner = game.Progression.perks.Contains(Perk.Afterburner),
+                        thrust = thrust, boost = boosting && Suit.Spend(ref energy, 10 * game.Progression.ThrustCost * frame), land = landing,
                         turn = new float3(math.clamp(math.radians(c.look) / math.max(frame, 1e-4f), -MaxTurnRate, MaxTurnRate).yx, c.roll * RollRate),
                     };
                     for (int i = 0; i < steps; i++) Ship.Step(ref ship, input, Body, assist, dt);
                     // until it has the drive to leave the air, the engines give out where the air thins
-                    float3 above = math.normalize(ship.position);
+                    float3 above = math.normalizesafe(ship.position, math.up());
                     float over = math.length(ship.position) - math.max(Body.GroundRadius(above), Body.SeaRadius) - Ceiling;
                     if (over > 0f && !Has(Gear.Orbiter))
                     {
@@ -508,7 +532,7 @@ namespace Infinigame
                 }
                 if (ship.landed) landing = false;
                 float crash = Combat.Crash(ship.impact);
-                Hurt(crash, Body.kind == BodyKind.Sun ? $"Flew into {Body.name}" : Body.kind == BodyKind.Station ? "Flew into the Presence citadel" : $"Crashed on {Body.name}");
+                Hurt(crash * game.Progression.ImpactDamage, Body.kind == BodyKind.Sun ? $"Flew into {Body.name}" : Body.kind == BodyKind.Station ? "Flew into the Presence citadel" : $"Crashed on {Body.name}");
                 // a hard enough landing leaves its mark on the ground
                 if (crash > 0f) system.Bodies[system.Reference].Dig(ship.position, math.clamp(0.08f * ship.impact, 2f, 12f));
                 // the autopilot threads the rocks of a belt or a ring itself
@@ -524,7 +548,7 @@ namespace Infinigame
                             bool asteroid = bodies[ringWorld].kind == BodyKind.Sun;
                             float damage = Combat.RockImpact(-into, rock.radius);
                             if (!asteroid) damage = math.min(damage, math.max(0, hull - 1) / Combat.Incoming(1, game.Challenge));
-                            Hurt(damage, asteroid ? "Struck an asteroid in the belt" : $"Struck a rock in the rings of {bodies[ringWorld].name}");
+                            Hurt(damage * game.Progression.ImpactDamage, asteroid ? "Struck an asteroid in the belt" : $"Struck a rock in the rings of {bodies[ringWorld].name}");
                         }
                     }
                     ship.position = rock.position + normal * (rock.radius + Combat.ShipRadius + 0.1f);
@@ -539,12 +563,13 @@ namespace Infinigame
                     walker.fuel = energy > 0 ? Walker.JetpackFuel : 0;
                     Walker.Step(ref walker, new WalkerInput
                     {
+                        sprinter = game.Progression.perks.Contains(Perk.Sprinter),
                         move = c.move, yaw = i == 0 ? math.radians(c.look.x) : 0f, jump = c.jump, sprint = c.sprint, space = InSpace && !walker.grounded, levelFlight = DeviceControls.VR, lift = c.lift, bare = !Has(Gear.Thrusters) || energy < jetDraw * dt || suitLanding && !firingJets, pitch = math.radians(pitch),
                     }, Body, dt);
                     if (firingJets && !walker.grounded) Suit.Spend(ref energy, jetDraw * dt);
                     float3 up = math.normalizesafe(walker.position);
                     float ceiling = Body.GroundRadius(up) + (Has(Gear.Orbiter) ? Suit.Ceiling : Suit.SurfaceCeiling);
-                    if (math.length(walker.position) > ceiling)
+                    if (Body.kind == BodyKind.Rock && (!Has(Gear.Ship) || math.length(before) <= ceiling) && math.length(walker.position) > ceiling)
                     {
                         walker.position = up * ceiling;
                         walker.velocity -= up * math.max(0, math.dot(walker.velocity, up));
@@ -562,11 +587,11 @@ namespace Infinigame
                         ship.velocity = Walker.MoveTowards(ship.velocity, desired, 35 * dt);
                         ship.position += ship.velocity * dt;
                         shipUp = math.normalizesafe(ship.position);
-                        ship.position = shipUp * math.max(math.length(ship.position), Body.GroundRadius(shipUp) + 4);
+                        if (Body.kind == BodyKind.Rock) ship.position = shipUp * math.max(math.length(ship.position), Body.GroundRadius(shipUp) + 4);
                         ship.rotation = math.slerp(ship.rotation, quaternion.LookRotationSafe(walker.forward, up), math.saturate(dt * 2));
                         ship.landed = !InSpace && distance < 5;
                     }
-                    else if (!ShipOverhead) Ship.Step(ref ship, new ShipInput { land = true }, Body, true, dt);
+                    else if (!ShipOverhead && !ShipLost) Ship.Step(ref ship, new ShipInput { land = true }, Body, true, dt);
                 }
                 if (walker.swimming && !Has(Gear.Suit))
                 {
@@ -575,7 +600,7 @@ namespace Infinigame
                 }
                 submerged = walker.swimming;
                 // a suit mends itself once left alone a while
-                if (Time.time - HurtAt > 6f) health = math.min(MaxHealth, health + 4f * frame * game.Progression.Recovery);
+                if (Time.time - HurtAt > game.Progression.RepairDelay) health = math.min(MaxHealth, health + 4f * frame * game.Progression.Repairs(health / MaxHealth, atColony));
             }
             if (frame > 0 && game != null && game.Outpost != null)
             {
@@ -585,7 +610,7 @@ namespace Infinigame
                 float3 resolved = game.Outpost.Resolve(before + offset, Position + offset, clearance, out bool hit) - offset;
                 if (hit)
                 {
-                    if (flying) { ship.position = resolved; Hurt(Combat.Graze(math.length(ship.velocity), hull), "Struck a tunnel wall"); ship.velocity *= 0.3f; }
+                    if (flying) { ship.position = resolved; Hurt(Combat.Graze(math.length(ship.velocity), hull) * game.Progression.ImpactDamage, "Struck a tunnel wall"); ship.velocity *= 0.3f; }
                     else { walker.position = resolved; walker.velocity = (resolved - before) / math.max(frame, 1e-4f); walker.grounded = true; }
                 }
                 float3 centre = Position + offset;
@@ -614,7 +639,7 @@ namespace Infinigame
                 walker.landing = SuitLanding.Off;
                 game.Notify(field.admitsExit ? PlanetaryShieldWarning : "DESTROY THE SPINE TURRETS TO OPEN THE FIELD");
             }
-            if (frame > 0 && field.Bounce(shipBefore, ref ship.position, ref ship.velocity, Combat.ShipRadius))
+            if (frame > 0 && !ShipLost && field.Bounce(shipBefore, ref ship.position, ref ship.velocity, Combat.ShipRadius))
             {
                 ship.landed = landing = false; Destination = -1;
                 if (flying) Hurt(20, "Struck a shield"); else if (!game.GodMode) hull = math.max(1, hull - 20);
@@ -624,7 +649,7 @@ namespace Infinigame
             // heat: a star cooks a ship that comes close, a giant one that sinks into it, and a furnace world anyone who steps outside
             Hurt(Body.LavaDamage(Position, flying ? Ship.Clearance : 0, Time.time) * frame, "Burned by lava");
             Heat = Climate.At(system.Descriptor, system.Reference, Position + math.normalizesafe(Position) * (flying ? 0f : Walker.EyeHeight), system.Clock);
-            Hurt(Combat.Scorch(Heat, HeatLimit) * frame, Body.kind == BodyKind.Sun ? $"Burned up too close to {Body.name}"
+            Hurt(Combat.Scorch(Heat, HeatLimit, Body.kind) * game.Progression.HeatDamage * frame, Body.kind == BodyKind.Sun ? $"Burned up too close to {Body.name}"
                 : Body.kind == BodyKind.Gas ? $"Cooked in the depths of {Body.name}" : $"Roasted on {Body.name}");
             // out past the moon the sun's radiation gets into a ship with no shield against it
             Irradiated = (flying || !Has(Gear.Suit)) && !Has(Gear.Shield) && system.Descriptor.Planet(system.Reference) != SolarSystemDescriptor.Home;
@@ -636,7 +661,7 @@ namespace Infinigame
             }
             if (Irradiated) Hurt(Combat.Radiation * frame, "Cooked by radiation out beyond Luna");
             // a ship on the ground is patched up, and one with a mender aboard mends as it flies once it is left alone
-            if (!Dead && (ship.landed || (Has(Gear.Mender) && Time.time - HurtAt > 6f))) hull = math.min(MaxHull, hull + (ship.landed ? 3f : 2f) * frame * game.Progression.Recovery);
+            if (!Dead && !ShipLost && (ship.landed || (Has(Gear.Mender) && Time.time - HurtAt > game.Progression.RepairDelay))) hull = math.min(MaxHull, hull + (ship.landed ? 3f : 2f) * frame * game.Progression.Repairs(hull / MaxHull, atColony));
             system.Focus = Position;
 
             // the instruments measure to a surface: the destination's, or the nearest there is
@@ -672,7 +697,7 @@ namespace Infinigame
             standing = game.Buried ? 0 : math.min(1, standing + frame * 0.7f);
             float crouch = 1 - Mathf.SmoothStep(0, 1, standing);
             float3 feet = walker.position + climbOffset * crouch;
-            if (crouch > 0 && !game.Buried && !flying)
+            if (crouch > 0 && !game.Buried && !flying && Body.kind == BodyKind.Rock)
             {
                 float3 normal = math.normalizesafe(feet);
                 feet = normal * math.max(math.length(feet), Body.GroundRadius(normal));
@@ -721,7 +746,7 @@ namespace Infinigame
             }
             else if (flying) feetForward = Vector3.zero;
             // until it is won back the ship is not there to be seen
-            exterior.gameObject.SetActive(!Seated && (ShipOverhead || Has(Gear.Ship)));
+            exterior.gameObject.SetActive(!Seated && !ShipLost && (ShipOverhead || Has(Gear.Ship)));
             engines.gameObject.SetActive(flying && !ship.landed && math.dot(ship.velocity, math.rotate(ship.rotation, new float3(0, 0, 1))) > 0.5f && (c.move.y > 0.03f || Autopilot || game.Fall.active));
             cockpit.gameObject.SetActive(Seated);
             if (Seated)
@@ -786,7 +811,7 @@ namespace Infinigame
             }
             else if (!SystemView || DeviceControls.VR)
             {
-                float3 up = math.normalize(walker.position);
+                float3 up = math.normalizesafe(walker.position, math.up());
                 Quaternion looking = Quaternion.LookRotation(walker.forward, up) * Quaternion.Euler(-pitch - punch, 0f, 0f);
                 // After breaking the roof, the wearer leans over the planted feet to stand.
                 if (!DeviceControls.VR) looking *= Quaternion.Euler(-52 * crouch + 46 * Mathf.Sin(standing * Mathf.PI), 0, 0);
@@ -802,7 +827,7 @@ namespace Infinigame
                     for (int i = 1; i <= 32; i++)
                     {
                         float3 sample = math.lerp(eye, desired, i / 32f);
-                        if (math.length(sample) < Body.GroundRadius(math.normalizesafe(sample)) + 0.2f) break;
+                        if (Body.kind == BodyKind.Rock && math.length(sample) < Body.GroundRadius(math.normalizesafe(sample)) + 0.2f) break;
                         camera = sample;
                     }
                     camera = game.Outpost.Resolve(eye, camera, 0.15f, out _);
@@ -827,7 +852,7 @@ namespace Infinigame
                 {
                     if (!tracked) { trackingOrigin = position; tracked = true; }
                     Vector3 offset = TrackingRotation * (position - trackingOrigin);
-                    if (!flying)
+                    if (!flying && Body.kind == BodyKind.Rock)
                     {
                         float3 eye = (float3)(TrackingPosition + offset) + system.Anchor;
                         float3 up = math.normalizesafe(eye);
@@ -879,14 +904,14 @@ namespace Infinigame
             if (!flying && NearShip) { if (captive) { game.PartyObjective(Feat.CatchARide); game.Advance(); } recall = false; walker.landing = SuitLanding.Off; (flying, riding) = (true, false); }
             else if (!flying && walker.landing == SuitLanding.Descending) walker.landing = SuitLanding.Braking;
             else if (!flying && CanDrop) walker.landing = SuitLanding.Descending;
-            else if (flying && ship.landed)
+            else if (flying && ship.landed && !ShipLost)
             {
                 float3 forward = math.rotate(ship.rotation, new float3(0, 0, 1));
                 walker = Walker.Spawn(Body, ship.position + math.rotate(ship.rotation, new float3(3.5f, 0, 0)), forward);
                 flying = false;
                 pitch = 0f;
             }
-            else if (flying && !Autopilot && Body.kind != BodyKind.Gas) landing = !landing;
+            else if (flying && !Autopilot && Body.kind == BodyKind.Rock) landing = !landing;
         }
     }
 }
