@@ -77,8 +77,10 @@ namespace Infinigame
             At("SpeedScreen").caption.text = r.speed.ToString("0");
             At("RangeScreen").caption.text = near ? r.range.ToString("0") : (r.range / 1000f).ToString("0.0");
             At("RangeScreen/Legend").caption.text = $"{r.ahead?.ToUpperInvariant()}  {(near ? "M" : "KM")}";
-            At("HeatScreen").caption.text = Climate.Celsius(r.heat).ToString("0");
-            At("HeatScreen").caption.color = Color.Lerp(Ink, Alarm, hot);
+            var heat = At("HeatScreen").caption;
+            heat.text = Climate.Celsius(r.heat).ToString("0");
+            heat.transform.localScale = new Vector3(Mathf.Min(1, 5f / heat.text.Length), 1, 1);
+            heat.color = Color.Lerp(Ink, Alarm, hot);
             // a paused game holds every part where it is
             if (Time.deltaTime <= 0f) return;
 

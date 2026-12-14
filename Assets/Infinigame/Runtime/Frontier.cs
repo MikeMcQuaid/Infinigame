@@ -409,7 +409,6 @@ namespace Infinigame
                 if (collapse >= Moonfall.Consumption + Moonfall.Infall + Moonfall.WhiteHole && next.IsCompletedSuccessfully)
                 {
                     game.PreparedSystem = next.Result; next = null;
-                    game.PartyObjective(Feat.DifferentSky);
                     game.NextSystem(); collapse = 0; arrival = 1;
                     var body = game.System.ReferenceBody;
                     float3 up = math.normalizesafe(game.Player.Position);

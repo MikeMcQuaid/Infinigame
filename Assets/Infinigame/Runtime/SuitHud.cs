@@ -100,7 +100,7 @@ namespace Infinigame
             blackout.enabled = !DeviceControls.VR && !game.Paused && game.Frontier.Whiteout > 0;
             if (blackout.enabled) blackout.color = new Color(1, 1, 1, game.Frontier.Whiteout);
             var player = game.Player;
-            float energy = math.saturate(player.energy / (Suit.Capacity + (player.Has(Gear.Capacitor) ? 50 : 0)));
+            float energy = math.saturate(player.energy / player.MaxEnergy);
             integrity.text = player.flying ? "HULL" : "HEALTH";
             experience.text = $"XP   LV {game.Progression.level}";
             Fill(0, player.flying ? player.hull / player.MaxHull : player.health / player.MaxHealth);

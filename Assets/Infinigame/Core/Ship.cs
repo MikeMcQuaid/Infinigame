@@ -7,7 +7,7 @@ namespace Infinigame.Core
     {
         public float3 thrust; // x strafe, y lift, z forward, each -1 to 1
         public float3 turn; // rad/s: x nose up, y nose right, z roll right
-        public bool boost, land;
+        public bool boost, land, afterburner;
     }
 
     // Position is the ship's centre, relative to the body's centre.
@@ -54,14 +54,15 @@ namespace Infinigame.Core
                 s.landed = false;
             }
 
-            float3 up = math.normalize(s.position);
+            float3 up = math.normalizesafe(s.position, math.up());
+            bool ground = body.kind == BodyKind.Rock;
             // height above what can be seen, which for a giant is its cloud tops, though a ship can sink far into those
             float altitude = math.max(0f, math.length(s.position) - Surface(body, up));
-            float boost = input.boost ? 2f : 1f, nearness = 1f - math.smoothstep(0.5f * body.radius, 1.5f * body.radius, altitude);
+            float boost = input.boost ? input.afterburner ? 2.5f : 2f : 1f, nearness = 1f - math.smoothstep(0.5f * body.radius, 1.5f * body.radius, altitude);
 
             // rotation: rate commands, eased so the ship has some weight
             float3 turn = input.turn;
-            if (assist && body.kind != BodyKind.Station && math.abs(turn.z) < 0.01f) turn.z += nearness * RollLevelling * math.dot(math.rotate(s.rotation, new float3(1, 0, 0)), up);
+            if (assist && ground && math.abs(turn.z) < 0.01f) turn.z += nearness * RollLevelling * math.dot(math.rotate(s.rotation, new float3(1, 0, 0)), up);
             if (input.turn.z != 0 && turn.x == 0 && turn.y == 0) s.angularVelocity.xy = 0;
             s.angularVelocity = math.lerp(s.angularVelocity, new float3(-turn.x, turn.y, -turn.z), math.saturate(TurnResponse * dt));
             s.rotation = math.normalize(math.mul(s.rotation, quaternion.EulerXYZ(s.angularVelocity * dt)));
@@ -74,7 +75,7 @@ namespace Infinigame.Core
                 float3 target = math.rotate(s.rotation, thrust * new float3(SideSpeed, SideSpeed, MaxSpeed(body, altitude) * boost * (thrust.z < 0f ? 0.3f : 1f)));
                 s.velocity = Walker.MoveTowards(s.velocity, target, Acceleration * boost * dt);
                 // terrain following: the hover engines lift the ship over whatever lies under or ahead of it
-                if (body.kind != BodyKind.Station && thrust.y >= 0f)
+                if (ground && thrust.y >= 0f)
                 {
                     float clear = math.length(s.position) - Floor(body, up);
                     for (float t = 0.25f; t < 0.8f; t += 0.25f)
@@ -86,8 +87,8 @@ namespace Infinigame.Core
                 s.velocity += (math.rotate(s.rotation, thrust * new float3(SideSpeed, SideSpeed, Acceleration * boost)) + body.GravityAt(s.position)) * dt;
 
             s.position += s.velocity * dt;
+            if (!ground) return;
             float3 newUp = math.normalize(s.position);
-            if (body.kind == BodyKind.Station) return;
             if (assist)
             {
                 // horizon lock: carry heading and velocity round the curve so level flight laps the body
@@ -108,8 +109,7 @@ namespace Infinigame.Core
             }
             s.velocity *= math.max(0f, 1f - Friction * dt);
             s.rotation = math.slerp(s.rotation, Upright(s.rotation, normal), math.saturate(6f * dt));
-            // only ground can be settled on: not a giant's depths, a star or a station's hull
-            if (body.kind == BodyKind.Rock && math.lengthsq(s.velocity) < 1f && (input.land || (thrust.y <= 0f && thrust.z <= 0f)))
+            if (math.lengthsq(s.velocity) < 1f && (input.land || (thrust.y <= 0f && thrust.z <= 0f)))
             {
                 s.landed = true;
                 s.velocity = s.angularVelocity = float3.zero;
@@ -138,9 +138,7 @@ namespace Infinigame.Core
         // What is seen from above: the ground, the sea or a giant's cloud tops.
         public static float Surface(BodyDescriptor body, float3 direction) => math.max(body.GroundRadius(direction), body.SeaRadius);
 
-        // How low a ship can go. It sits on the ground and floats on the sea, but nothing holds it up
-        // in a giant's clouds: it can sink a quarter of the way to the centre, if the heat lets it.
-        public static float Floor(BodyDescriptor body, float3 direction) => body.kind == BodyKind.Gas ? 0.75f * body.radius : Surface(body, direction);
+        public static float Floor(BodyDescriptor body, float3 direction) => body.kind == BodyKind.Rock ? Surface(body, direction) : 0;
 
         static quaternion Upright(quaternion rotation, float3 up) =>
             quaternion.LookRotationSafe(Walker.Project(math.rotate(rotation, new float3(0, 0, 1)), up), up);

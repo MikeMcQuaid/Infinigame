@@ -642,7 +642,7 @@ namespace Infinigame
                     }
                 }
             if (stage >= Campaign.Tower && stage < Campaign.Citadel)
-                for (int i = 0; i < Campaign.OuterDefences(stage); i++)
+                for (int i = 0; i < Campaign.OuterDefences(game.MissionIndex(stage)); i++)
                 {
                     float3 at = Place(new float3((i % 2 == 0 ? -1 : 1) * (18 + i * 7), i % 2 == 0 ? 100 : 1, -68));
                     float3 up = math.normalizesafe(at);

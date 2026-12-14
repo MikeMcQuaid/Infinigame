@@ -39,11 +39,138 @@ namespace Infinigame.Tests
             Player.hull = Player.health = 10;
             yield return Press(new Controls { up = true });
             yield return Press(new Controls { confirm = true });
+            Assert.IsTrue(game.Levelling);
+            Assert.AreEqual(1, game.Progression.level);
+            yield return ReworkShot("expedition-perks");
+            var offers = game.Progression.Offers(game.Seed, Player.kit);
+            CollectionAssert.AreEqual(offers.Select(Progression.Describe).Append("Skip perk"), game.Items);
+            yield return Pick(game.Items[1]);
             Assert.IsFalse(game.Paused);
+            CollectionAssert.AreEqual(new[] { offers[1] }, game.Progression.perks);
             Assert.AreEqual(2, game.Progression.level);
             Assert.AreEqual(Player.MaxHealth, Player.health);
             Assert.AreEqual(Player.MaxHull, Player.hull);
         }
+        [UnityTest] public IEnumerator FullPerkSlotsCanBeReplacedOrSkipped()
+        {
+            game.Progression.perks.AddRange(new[] { Perk.Slipstream, Perk.Reserve, Perk.Dynamo });
+            game.Progression.experience = game.Progression.Required;
+            yield return null;
+            yield return Pick("HIT DAMAGE");
+            yield return Pick("Confirm upgrade");
+            var options = game.Items;
+            var replacement = game.Progression.Offers(game.Seed, Player.kit)[0];
+            yield return Pick(options[0]);
+            yield return Pick("Back");
+            CollectionAssert.AreEqual(options, game.Items);
+            yield return Pick(options[0]);
+            yield return ReworkShot("expedition-replace");
+            yield return Pick("RESERVE");
+            game.Progression.experience = game.Progression.Required;
+            yield return null;
+            yield return ConfirmLevel();
+            Assert.AreEqual(3, game.Progression.level);
+            CollectionAssert.AreEqual(new[] { Perk.Slipstream, replacement, Perk.Dynamo }, game.Progression.perks);
+            yield return Press(new Controls { systemView = true });
+            yield return Press(new Controls { toggleView = true });
+            yield return Press(new Controls { toggleView = true });
+            yield return ReworkShot("expedition-attributes");
+        }
+
+        [UnityTest] public IEnumerator NewGamePlusSurvivesDeletingEverySlot()
+        {
+            game.NextSystem();
+            yield return null;
+            Assert.AreEqual(1, game.Feats.Count(Feat.DifferentSky));
+            uint first = game.Seed;
+            game.Progression.experience = 50;
+            game.Progression.Improve(Upgrade.Toughness, Perk.Evasion);
+            yield return Choose("Quit to title");
+            yield return Press(new Controls { menuAcross = 1 });
+            yield return Press(new Controls { confirm = true });
+            yield return Pick("Confirm");
+            Assert.IsFalse(game.CanDeleteSlot(0));
+            yield return Press(new Controls { confirm = true });
+            yield return Press(new Controls { down = true });
+            yield return ReworkShot("expedition-plus");
+            yield return Pick("New Game+");
+            yield return Pick("Normal");
+            Assert.AreEqual(2, game.Depth);
+            Assert.AreNotEqual(first, game.Seed);
+            Assert.AreEqual(Campaign.Tower, game.Stage);
+            Assert.IsTrue(Player.flying && Player.Has(Gear.Ship) && Player.Has(Gear.Shield));
+            Assert.IsFalse(Player.Has(Gear.GateParts));
+            Assert.AreEqual(1, game.Progression.level);
+            Assert.IsEmpty(game.Progression.perks);
+            Assert.AreEqual(Body.name, game.Mission.world);
+            Assert.AreEqual(Solar.Reference, game.Outpost.World);
+            string mission = game.Mission.brief;
+            string world = game.Mission.world;
+            game.Progression.experience = game.Progression.Required;
+            game.Progression.Improve(Upgrade.Toughness, Perk.Evasion);
+            yield return Choose("Quit to title");
+            yield return Pick("SLOT 2");
+            yield return Pick("New game");
+            yield return Pick("Normal");
+            Assert.AreEqual(1, game.Depth);
+            yield return Choose("Quit to title");
+            yield return Pick("SLOT 1");
+            Assert.AreEqual(mission, game.Mission.brief);
+            Assert.AreEqual(world, game.Mission.world);
+            Assert.Contains(Perk.Evasion, game.Progression.perks);
+        }
+
+        [UnityTest] public IEnumerator SolarDiveShowsTheSameTemperatureAsTheHullFeels()
+        {
+            yield return HoverOver(0, 20);
+            HoverAt(math.normalize(Player.Position) * (Body.radius * 0.99f));
+            yield return Seconds(0.4f);
+            Assert.AreEqual(BodyKind.Sun, Body.kind);
+            Assert.Less(Player.Altitude, 0);
+            Assert.Less(Player.hull, Player.MaxHull);
+            Assert.Greater(Player.Heat, Climate.Photosphere);
+            string outside = Climate.Celsius(Player.Heat).ToString("0");
+            Assert.AreEqual(outside, GameObject.Find("HeatScreen").GetComponentInChildren<TextMesh>().text);
+            Assert.IsTrue(game.GetComponent<Hud>().ScreenPanel.GetComponentsInChildren<UnityEngine.UI.Text>()
+                .Any(label => label.text.Contains("DEPTH") && label.text.Contains(outside + " °C")));
+            yield return ReworkShot("expedition-solar");
+        }
+
+        [UnityTest] public IEnumerator ResearchPerksTurnDiscoveriesIntoEnergyAndRepairs()
+        {
+            game.Progression.perks.AddRange(new[] { Perk.FieldResearch, Perk.Scavenger, Perk.Salvage });
+            Player.energy = Player.health = Player.hull = 20;
+            game.Remember(new Entry { key = "discovery", title = "New discovery", text = "Survey complete" });
+            Assert.AreEqual(30, game.Progression.experience);
+            Assert.AreEqual(50, Player.energy);
+            Assert.AreEqual(35, Player.health);
+            Assert.AreEqual(35, Player.hull);
+            yield return null;
+        }
+
+        [UnityTest] public IEnumerator ShipLossEjectsAndRecallBringsAReplacement()
+        {
+            game.Progression.experience = 65;
+            game.Progression.Improve(Upgrade.Toughness, Perk.Reserve);
+            game.Progression.perks.Add(Perk.EscapePod);
+            Player.health = Player.energy = 5;
+            HoverAt(math.normalize(Player.Position) * (Body.radius + 1200));
+            float3 where = Player.Position;
+            Player.Hurt(10000, "Lost ship");
+            yield return null;
+            Assert.IsFalse(game.Dead || Player.flying || Player.NearShip);
+            Assert.Less(math.distance(where, Player.Position), 2);
+            Assert.AreEqual(Player.MaxHealth, Player.health);
+            Assert.AreEqual(Player.MaxEnergy, Player.energy);
+            Assert.AreEqual(0, game.Progression.experience);
+            yield return Press(new Controls { travel = true });
+            yield return Until(() => Player.NearShip);
+            yield return Press(new Controls { interact = true });
+            Assert.IsTrue(Player.flying && Player.hull > 0);
+            Assert.AreEqual(2, game.Progression.level);
+            Assert.Contains(Perk.Reserve, game.Progression.perks);
+        }
+
         [UnityTest] public IEnumerator ExpeditionZoomRevealsTheLocalPlanetAfterShipRecovery()
         {
             yield return Press(new Controls { systemView = true });
@@ -166,12 +293,17 @@ namespace Infinigame.Tests
         [UnityTest] public IEnumerator ExpeditionDeathReturnsToThePrerequisiteFactory()
         {
             game.Jump(Campaign.SecondBurrow);
-            game.Progression.experience = 0;
+            game.Progression.experience = 65;
+            game.Progression.Improve(Upgrade.Energy, Perk.Dynamo);
             Player.Hurt(10000, "test");
             yield return null;
             Assert.IsTrue(game.Dead);
             yield return Press(new Controls { confirm = true });
             Assert.IsFalse(game.Dead); Assert.IsFalse(Player.flying);
+            Assert.AreEqual(0, game.Progression.experience);
+            Assert.AreEqual(2, game.Progression.level);
+            Assert.AreEqual(1, game.Progression.ranks[(int)Upgrade.Energy]);
+            Assert.Contains(Perk.Dynamo, game.Progression.perks);
             Assert.AreEqual(Campaign.SecondBurrow, game.Stage);
             Assert.IsFalse(game.Buried);
             Assert.Less(Unity.Mathematics.math.distance(Player.Position, game.Colonies.Single().site), 4);

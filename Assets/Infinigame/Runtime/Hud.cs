@@ -67,7 +67,7 @@ namespace Infinigame
         readonly Text[] deleteSlots = new Text[Game.Slots];
         readonly Text[] achievementCounts = new Text[Achievements.Catalogue.Length];
         Text lesson, cheatGlyph, dogLink;
-        Image pageBackground, attributePlate, collectionPlate, entryPlate, pointerFocus;
+        Image pageBackground, attributePlate, menuPlate, entryPlate, pointerFocus;
         RectTransform menuContent;
         readonly List<(Text label, Text action, Image divider, string key)> helpKeys = new List<(Text, Text, Image, string)>();
         Image reticle, menuBar, flash, murk, beacon, askMark;
@@ -187,7 +187,7 @@ namespace Infinigame
             }
             attributePlate = Fill(mapBar.transform, top, new Vector2(0, -110), new Vector2(1050, 520), new Color(0.025f, 0.045f, 0.065f, 1), Panel);
             attributes = Label(mapBar.transform, top, new Vector2(0, -110), new Vector2(1050, 520), 28, TextAnchor.MiddleCenter, Ink);
-            attributes.lineSpacing = 1.6f;
+            attributes.lineSpacing = 1.15f;
             // The system map's table: every world at a glance.
             chart = Group(root, top, new Vector2(0, -150f), new Vector2(1328f, 420f));
             Stretch(Fill(chart.transform, centre, Vector2.zero, Vector2.zero, new Color(0.02f, 0.035f, 0.06f, 1), Panel));
@@ -305,7 +305,7 @@ namespace Infinigame
             // light is blended as light, not as the eye sees it, so this leaves the world behind at about half its brightness
             Stretch(Fill(menu.transform, centre, Vector2.zero, Vector2.zero, Shade));
             menuContent = Rect(menu.transform, centre, Vector2.zero, new Vector2(1500, 960));
-            collectionPlate = Fill(menuContent, centre, Vector2.zero, new Vector2(1370, 920), new Color(0.025f, 0.04f, 0.06f, 0.99f));
+            menuPlate = Fill(menuContent, centre, Vector2.zero, new Vector2(1370, 920), new Color(0.025f, 0.04f, 0.06f, 0.99f));
             menuTitle = Label(menuContent, centre, new Vector2(0f, 250f), new Vector2(1600f, 90f), 62, TextAnchor.MiddleCenter, Ink);
             menuSub = Label(menuContent, centre, new Vector2(0f, 178f), new Vector2(1600f, 26f), 16, TextAnchor.MiddleCenter, Dim);
             menuNote = Label(menuContent, centre, new Vector2(0f, 124f), new Vector2(1600f, 68f), 16, TextAnchor.MiddleCenter, Dim);
@@ -596,7 +596,13 @@ namespace Infinigame
             // how hot it is outside, in red once it is nearly more than hull or suit can take
             string outside = $"{Climate.Celsius(player.Heat):0} °C";
             if (player.Heat > 0.8f * player.HeatLimit) outside = $"<color=#ff5a40>{outside}</color>";
-            place.text = $"{(system.Reference == 0 ? "DEEP SPACE" : body.name.ToUpperInvariant())}  ·  {craft}{(system.Rain > 0.05f ? "  ·  RAIN" : "")}  ·  {outside}"
+            bool near = body.kind is BodyKind.Gas or BodyKind.Sun && math.length(player.Position) < 1.25f * body.radius;
+            bool deepSpace = system.Reference == 0 && !near;
+            string location = deepSpace ? "DEEP SPACE" : body.name.ToUpperInvariant();
+            place.fontSize = near ? 18 : 14;
+            place.color = near ? Ink : Dim;
+            if (near && player.Altitude < 0) location += "  ·  DEPTH " + Distance(-player.Altitude);
+            place.text = $"{location}  ·  {craft}{(system.Rain > 0.05f ? "  ·  RAIN" : "")}  ·  {outside}"
                 + (player.Irradiated ? "  ·  <color=#ff5a40>RADIATION</color>" : "");
             // in the ship: how fast, and how far to the surface that matters. On foot neither means much.
             readout.enabled = playing && player.flying && !player.Seated;
@@ -638,17 +644,18 @@ namespace Infinigame
                 lesson.fontSize = 29;
                 lesson.horizontalOverflow = HorizontalWrapMode.Wrap;
             }
-            statusPlate.sizeDelta = new Vector2(Mathf.Max(place.preferredWidth, readout.enabled ? readout.preferredWidth : 0f, 290f) + 40f, readout.enabled ? 148f : playing ? 82f : 62f);
-            statusPlate.anchoredPosition = new Vector2(-20f, readout.enabled ? -18f : playing ? 48f : 68f);
+            statusPlate.sizeDelta = new Vector2(Mathf.Max(place.preferredWidth, readout.enabled ? readout.preferredWidth : 0f, 290f) + 40f, readout.enabled ? 148f : 54f);
+            statusPlate.anchoredPosition = new Vector2(-20f, readout.enabled ? -18f : 76f);
             // from the pilot's seat the dash says all of this itself
             status.GetComponent<RectTransform>().anchoredPosition = new Vector2(56, touchLayout ? 390 : 180);
-            Show(status, !game.Fall.active && !game.Paused && !game.Dead && (player.flying || player.SystemView) && !player.Seated && !game.ShowControls && !game.GetComponent<DeviceControls>().Expanded);
+            Show(status, !game.Fall.active && !game.Paused && !game.Dead && (near || (player.flying || player.SystemView) && !player.Seated) && !game.ShowControls && !game.GetComponent<DeviceControls>().Expanded);
             reticle.enabled = playing && !DeviceControls.VR && !player.Seated;
             // sunk into a giant, its cloud closes over the view
-            float sunk = body.kind == BodyKind.Gas ? math.saturate((body.radius - math.length(player.Position)) / 60f) : 0f;
+            float sunk = near ? math.saturate((body.radius - math.length(player.Position)) / 60f) : 0f;
             // and under the ground there is only the dark, thinning as the earth is torn away
             murk.color = game.Buried && !DeviceControls.VR ? new Color(0f, 0f, 0f, 0.84f - 0.74f * Mathf.Pow((float)game.Dug / Game.Digs, 2.2f))
-                : new Color(body.ground.x * 0.6f, body.ground.y * 0.6f, body.ground.z * 0.6f, 0.97f * sunk);
+                : body.kind == BodyKind.Sun ? new Color(1f, 0.42f, 0.04f, 0.28f * sunk)
+                : new Color(body.ground.x * 0.6f, body.ground.y * 0.6f, body.ground.z * 0.6f, 0.45f * sunk);
             flash.color = DamageTint();
 
             // the mission in hand, and how much of its guard has fallen
@@ -681,8 +688,8 @@ namespace Infinigame
                 briefTitle.text = mission.name;
                 briefTask.text = game.MissionAction;
                 briefRows.text = $"{worlds[on].name}  ·  {Distance(far)} from you{(game.Goal != null ? "  ·  follow its mark" : on == system.Reference ? "" : "  ·  its mark is the bright one")}\n"
-                    + $"{Sentence(Campaign.Spoils(game.Stage))}\n"
-                    + (game.Stage < Campaign.Citadel ? $"{Campaign.Missions[game.Stage + 1].name}  ·  {Campaign.Spoils(game.Stage + 1).ToLowerInvariant()}" : "The way out of this system");
+                    + $"{Sentence(Campaign.Spoils(game.MissionIndex(game.Stage)))}\n"
+                    + (game.Stage < Campaign.Citadel ? $"{game.MissionAt(game.Stage + 1).name}  ·  {Campaign.Spoils(game.MissionIndex(game.Stage + 1)).ToLowerInvariant()}" : "The way out of this system");
                 briefWords.text = $"\"{game.Wording(mission.brief)}\"";
             }
             Show(brief, briefing, 4f);
@@ -753,13 +760,14 @@ namespace Infinigame
             Show(prompt, action != null, 8f);
 
             // the name of a world as you arrive in its sky
-            if (bannerBody != system.Reference || bannerSeed != game.Seed)
+            int arrivingAt = deepSpace ? -3 : system.Reference;
+            if (bannerBody != arrivingAt || bannerSeed != game.Seed)
             {
-                bannerBody = system.Reference;
+                bannerBody = arrivingAt;
                 bannerSeed = game.Seed;
                 bannerSince = now;
-                bannerTitle.text = Spaced(system.Reference == 0 ? "Deep space" : body.name);
-                bannerSub.text = system.Reference == 0 ? $"in the light of {body.name}" : body.summary;
+                bannerTitle.text = Spaced(deepSpace ? "Deep space" : body.name);
+                bannerSub.text = deepSpace ? $"in the light of {body.name}" : body.summary;
             }
             // under the ground there is no telling what world this is: only what to do about it
             if (game.Buried)
@@ -816,18 +824,20 @@ namespace Infinigame
                 bool settings = game.Page == Game.Settings && paged, cheats = game.Page == Game.Cheats && paged;
                 string mission = game.Stage >= Campaign.Won ? "THE SYSTEM IS FREE" : game.Mission.name.ToUpperInvariant();
                 bool collection = paged && game.Page == Game.CollectionPage;
-                collectionPlate.enabled = collection;
+                bool choice = game.Levelling || game.Page == Game.NewMode;
+                menuPlate.enabled = collection || choice;
                 entryPlate.gameObject.SetActive(game.EditingPilot);
-                menuSub.fontSize = collection ? 26 : 16;
-                menuSub.color = collection ? Accent : Dim;
-                menuNote.fontSize = collection ? 22 : 16;
-                menuNote.color = collection ? Ink : Dim;
+                menuSub.fontSize = collection ? 26 : choice ? 22 : 16;
+                menuSub.color = collection || choice ? Accent : Dim;
+                menuNote.fontSize = collection || choice ? 22 : 16;
+                menuNote.color = collection || choice ? Ink : Dim;
                 menuNote.rectTransform.sizeDelta = new Vector2(collection ? 1280 : 1600, 68);
                 menuTitle.rectTransform.anchoredPosition = new Vector2(0, collection ? 365 : 250);
                 menuSub.rectTransform.anchoredPosition = new Vector2(0, collection ? 303 : 178);
                 menuNote.rectTransform.anchoredPosition = new Vector2(0, collection ? 252 : 124);
                 menuTitle.text = game.Dead ? Spaced(player.flying ? "Ship lost" : "You died") : game.Confirming ? game.Confirmation : Spaced(game.Page ?? "Infinigame");
-                menuSub.text = game.Levelling ? $"LEVEL {game.Progression.level + 1} · SELECT AN ATTRIBUTE, THEN CONFIRM" : game.Dead ? game.Epitaph.ToUpperInvariant() : game.Confirming ? "Choose Confirm to proceed or Cancel to return."
+                menuSub.text = game.Levelling ? $"LEVEL {game.Progression.level + 1} · {game.LevelPrompt}" : game.Dead ? game.Epitaph.ToUpperInvariant() : game.Confirming ? "Choose Confirm to proceed or Cancel to return."
+                    : game.Page == Game.NewMode ? "NEW GAME+ UNLOCKED"
                     : collection ? game.AchievementTotal
                     : cheats ? $"THE MISSION IN HAND IS {mission}"
                     : voice ? game.Standing
@@ -924,7 +934,8 @@ namespace Infinigame
             if (mapButtons[8].enabled) mapButtons[8].text = game.Escorts.pack ? "DISMISS ROBODOG" : "CALL ROBODOG";
             attributePlate.enabled = attributes.enabled = game.MapPage == 2 && !game.ShowControls;
             if (player.SystemView && attributes.enabled)
-                attributes.text = $"LEVEL {game.Progression.level}   ·   SUIT ATTRIBUTES\n\n" + string.Join("\n", Enumerable.Range(0, game.Progression.ranks.Length).Select(i => game.Progression.Describe((Upgrade)i, player.Weapon.damage, false)));
+                attributes.text = $"LEVEL {game.Progression.level}   ·   SUIT ATTRIBUTES\n\n" + string.Join("\n", Enumerable.Range(0, game.Progression.ranks.Length).Select(i => game.Progression.Describe((Upgrade)i)))
+                    + $"\n\nPERKS   ·   {game.Progression.perks.Count} / {Progression.Slots}\n" + string.Join("\n", game.Progression.perks.Select(Progression.Describe));
 
             bool collapse = DeviceControls.VR && game.Frontier.Collapsing;
             if (collapse) escapeText.text = escapeText.text.Replace("SYSTEM CONSUMPTION ", "SYSTEM CONSUMPTION\n");
@@ -1040,7 +1051,7 @@ namespace Infinigame
                 else if (charting && outpost.World == system.Reference && outpost.OuterLeft == 0 && game.Stage < Campaign.Citadel)
                     Mark(ground + (Vector3)(game.Goal ?? outpost.Position), game.Stage == Campaign.FirstBurrow && outpost.Rooms != null && !outpost.Rooms.walls.Last().broken && math.distance(player.Position, outpost.Place(outpost.Rooms.entrance)) < 15 ? $"{DeviceControls.Fire} · PUNCH HERE" : player.flying && outpost.Shield.active ? "MISSION · LAND OUTSIDE THE SHIELD" : outpost.Entering ? "MISSION · BURROW ENTRANCE" : "MISSION · FOLLOW THE TUNNEL", Distance(math.distance(player.Position, game.Goal ?? outpost.Position)), Accent, false, -1, true);
                 float3 walker = player.walker.position;
-                if ((charting && (player.Has(Gear.Ship) || player.captive || game.Stage == Campaign.Recovery) || game.Tutorial.PointingAtShip) && !player.flying && (game.InParty || math.distance(walker, player.ship.position) > 25f))
+                if ((charting && (player.Has(Gear.Ship) || player.captive || game.Stage == Campaign.Recovery) || game.Tutorial.PointingAtShip) && !player.ShipLost && !player.flying && (game.InParty || math.distance(walker, player.ship.position) > 25f))
                     Mark(player.ship.position - system.Anchor, game.InParty ? game.PilotName + (player.ShipOverhead ? " · SHIP IN ORBIT" : " · SHIP") : player.ShipOverhead ? "YOUR SHIP · IN ORBIT" : "SHIP", Distance(math.distance(walker, player.ship.position)), Ink, false, -1, true);
                 // the hermit's fire, while he is still at it: the way to it is shown until he has been met
                 float camp = math.distance(player.Position, hermit.Position);

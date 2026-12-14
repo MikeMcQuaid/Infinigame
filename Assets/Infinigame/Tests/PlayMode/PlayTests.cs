@@ -2039,6 +2039,10 @@ namespace Infinigame.Tests
             yield return HoverOver(giant, 200f);
             Assert.Less(Climate.Celsius(Player.Heat), -80f, "cold above the cloud tops");
             HoverAt(math.normalize(Player.ship.position) * (Body.radius - 400f));
+            yield return Until(() => !Player.flying);
+            Assert.IsFalse(game.Dead);
+            Assert.Less(math.length(Player.Position), Body.radius);
+            Player.walker.position = math.normalize(Player.Position) * (Body.radius * 0.8f);
             for (float t = 0; t < 10f && !game.Dead; t += Time.unscaledDeltaTime) yield return null;
             Assert.IsTrue(game.Dead);
             StringAssert.Contains("Cooked in the depths", game.Epitaph);

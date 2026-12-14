@@ -32,9 +32,15 @@ Clear a foothold and build a factory. Its first robodog steps off the assembly l
 
 ## 🚀 From the treetops to orbit
 
-Pick a spot on the horizon, lift off and fly there yourself. Skim a ridge to line up a landing, dogfight a living ship above the atmosphere or set the autopilot and watch a planet’s rings pass the canopy.
+Pick a spot on the horizon, lift off and fly there yourself. Skim a ridge to line up a landing, dogfight a living ship above the atmosphere or set the autopilot and watch a planet’s rings pass the canopy. You can even dive into a star or a gas giant. Watch the outside temperature. The deeper you fly, the faster the heat eats through your hull.
 
-Exploration has a roguelike twist. Start a new expedition and a fresh seed redraws the coastlines, raises different mountain ranges and places the burrows somewhere new. Return to a saved expedition and you can fly home to the same patch of ground where you built your first factory.
+Each level lets you improve an attribute and choose from three random perks. There are 32 to discover. Equipment unlocks new options as you play. Once all three slots are full, swap a perk or skip the choice.
+
+Pair **Slipstream** with **Dynamo** to recharge while boosting at half the usual cost. If you prefer exploring, combine **Field Research**, **Scavenger** and **Salvage** to turn each new journal entry into double XP, energy and repairs.
+
+If your ship breaks up, you eject in your suit. Use **Recall** to call a replacement. Ship loss and death both cost your unspent XP. You keep your levels and perks.
+
+Each new expedition redraws the coastlines, raises different mountain ranges and places the burrows somewhere new. From the second system onwards, each system has its own fixed order of three surface missions before the citadel. Finish the first system once to unlock **New Game+**. You can start in orbit in a fresh second system with a level one suit and the equipment from the first system, even after deleting every save slot.
 
 ![The rusty surface of Mars fills the canopy above the ship’s radar and flight instruments](docs/cockpit.jpg)
 

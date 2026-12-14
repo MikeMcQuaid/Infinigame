@@ -12,12 +12,13 @@ namespace Infinigame
     public partial class Game
     {
         const string Nearby = "Multiplayer", AddressPage = "Join by address", NamePage = "Player name", PartyDifficulty = "Expedition difficulty";
-        public const int Protocol = 5;
-        public const int Generator = 5;
+        public const int Protocol = 6;
+        public const int Generator = 6;
         [Serializable] public class Pilot
         {
             static readonly string[] symbols = { "◆", "●", "▲", "■" };
             public string name;
+            public List<Perk> perks = new List<Perk>();
             public int seat, world, damageRank, rateRank, weapon, hand, missionReset, mends;
             public Difficulty difficulty;
             public float3 at, velocity, shipAt;
@@ -30,6 +31,7 @@ namespace Infinigame
             public float health, hull, energy, strike, pitch, waist;
             public string Label => symbols[seat] + " " + name;
             public bool Valid(int worlds) => !string.IsNullOrEmpty(name) && name.Length <= 24 && world >= 0 && world < worlds
+                && (perks == null || perks.Count <= Progression.Slots && perks.Distinct().Count() == perks.Count)
                 && (suit == null || suit.Valid) && (uint)difficulty <= (int)Difficulty.Realistic && math.all(math.isfinite(at)) && math.lengthsq(at) < 1e24f
                 && (!hasShip || math.all(math.isfinite(shipAt)) && math.lengthsq(shipAt) < 1e24f && math.abs(math.length(shipRotation.value) - 1) < 0.05f)
                 && math.all(math.isfinite(velocity)) && math.all(math.isfinite(rotation.value)) && math.abs(math.length(rotation.value) - 1) < 0.05f;
@@ -59,7 +61,7 @@ namespace Infinigame
         {
             public uint seed;
             public int stage, kit, depth, left;
-            public bool cheated, gate, invulnerable, shortEarthRoute, longEarthRoute;
+            public bool cheated, gate, invulnerable, shortEarthRoute, longEarthRoute, legacyRoute;
             public int missionReset, mends, refits;
             public double clock;
             public Moonfall fall;
@@ -201,11 +203,11 @@ namespace Infinigame
         }
         Pilot LocalPilot() => new Pilot {
             missionReset = save.missionReset, mends = save.mends,
-            hasShip = Player.ShipOverhead || Player.Has(Gear.Ship), shipAt = Player.ship.position, shipRotation = Player.ship.rotation, shipLanded = Player.ship.landed, buried = Buried, dug = dugHands,
+            hasShip = Player.ShipOverhead || Player.Has(Gear.Ship) && !Player.ShipLost, shipAt = Player.ship.position, shipRotation = Player.ship.rotation, shipLanded = Player.ship.landed, buried = Buried, dug = dugHands,
             name = localName ?? save.party?.host?.name, seat = math.max(0, link.Seat), world = System.Reference, at = Player.Position, velocity = Player.Velocity,
             suit = DeviceControls.VR && !Player.flying ? GetComponent<Arms>().CaptureSuit() : null,
             weapon = Player.Arm, hand = Player.PunchHand, strike = Player.BodyMotion.strike, pitch = Player.BodyMotion.aimPitch, waist = Player.BodyMotion.waistYaw,
-            flying = Player.flying, idle = SimPaused, health = Player.health, hull = Player.hull, energy = Player.energy, difficulty = Challenge, damageRank = Progression.ranks[(int)Upgrade.Damage], rateRank = Progression.ranks[(int)Upgrade.FireRate], rotation = Player.flying ? Player.ship.rotation :
+            perks = Progression.perks, flying = Player.flying, idle = SimPaused, health = Player.health, hull = Player.hull, energy = Player.energy, difficulty = Challenge, damageRank = Progression.ranks[(int)Upgrade.Damage], rateRank = Progression.ranks[(int)Upgrade.FireRate], rotation = Player.flying ? Player.ship.rotation :
                 quaternion.LookRotationSafe(Player.walker.forward, math.normalizesafe(Player.Position, math.up()))
         };
         Shared WorldState(int seat)
@@ -222,7 +224,7 @@ namespace Infinigame
             }
             book.berthSeed = Seed;
             return new Shared { hole = hole, homeBerth = book.homeBerth, robot = Hermit.Position, robotFacing = Hermit.Facing,
-                expedition = save.partyId, shortEarthRoute = save.shortEarthRoute, longEarthRoute = save.longEarthRoute, recovery = Opening, seed = Seed, depth = Depth, stage = Stage, kit = save.kit, clock = System.Clock, gate = save.gate,
+                expedition = save.partyId, legacyRoute = save.legacyRoute, shortEarthRoute = save.shortEarthRoute, longEarthRoute = save.longEarthRoute, recovery = Opening, seed = Seed, depth = Depth, stage = Stage, kit = save.kit, clock = System.Clock, gate = save.gate,
                 invulnerable = GodMode, missionReset = save.missionReset, mends = save.mends, refits = save.refits,
                 cheated = save.usedCheats || GodMode, fall = Fall, presence = Presence, colonies = Colonies, ruins = Ruins, host = LocalPilot(), left = Outpost.Left };
         }
@@ -503,6 +505,7 @@ namespace Infinigame
             progressKey = Prefs + ".expedition." + (world.expedition ?? world.seed.ToString()) + "." + guestId;
             var progress = JsonUtility.FromJson<PersonalProgress>(PlayerPrefs.GetString(progressKey, "{}"));
             save.progression = progress?.levels ?? new Progression(); receivedExperience = progress?.credited ?? 0;
+            save.progression.perks ??= new List<Perk>();
             ApplyWorld(world, false); StartCoroutine(LoadExpedition(false));
         }
         Pilot Arrival => !string.IsNullOrEmpty(arriving?.returning?.name) ? arriving.returning : arriving?.host;
@@ -513,6 +516,7 @@ namespace Infinigame
             if (ruinsChanged) save.ruins = w.ruins;
             int priorKit = save.kit;
             save.homeBerth = w.homeBerth;
+            save.legacyRoute = w.legacyRoute;
             save.shortEarthRoute = w.shortEarthRoute;
             save.longEarthRoute = w.longEarthRoute;
             save.stage = w.stage; save.kit = w.kit; save.clock = w.clock; save.gate = w.gate;
@@ -521,7 +525,7 @@ namespace Infinigame
             bool mend = save.mends != w.mends, refit = save.refits != w.refits;
             save.missionReset = w.missionReset; save.mends = w.mends; save.refits = w.refits;
             if (!running) return;
-            System.Descriptor.moonfall = Fall;
+            SetMoonfall(System.Descriptor);
             if (stageChanged || ruinsChanged) Outpost.Settle(rebuild: ruinsChanged);
             ApplyRecovery(w.recovery);
             if (refit && !Campaign.Has(priorKit, Gear.Ship) && Campaign.Has(save.kit, Gear.Ship) && !Player.flying && System.Reference == SolarSystemDescriptor.Home) Player.Park(math.normalizesafe(save.homeBerth, Campaign.Site(System.Descriptor, 0)));

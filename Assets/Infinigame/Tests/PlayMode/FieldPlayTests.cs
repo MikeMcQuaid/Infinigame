@@ -16,6 +16,7 @@ namespace Infinigame.Tests
             yield return Press(new Controls { confirm = true });
             yield return Press(new Controls { up = true });
             yield return Press(new Controls { confirm = true });
+            yield return Pick("Skip perk");
         }
         IEnumerator EscapeAndBuild(int stage)
         {

@@ -157,7 +157,7 @@ namespace Infinigame
                 secondLight.enabled = second > 0;
                 if (second > 0)
                 {
-                    secondLight.transform.rotation = Quaternion.LookRotation((Vector3)(Focus - ToReference(second)));
+                    secondLight.transform.rotation = Quaternion.LookRotation(math.normalizesafe(Focus - ToReference(second), math.forward()));
                     secondLight.color = Color.Lerp(Shapes.SunColour(Descriptor.bodies[second]), Color.white, 0.8f);
                     secondLight.intensity = 0.8f * math.smoothstep(-0.1f, 0.2f, math.dot(math.normalizesafe(Focus), math.normalizesafe(ToReference(second) - Focus)));
                 }
@@ -175,7 +175,7 @@ namespace Infinigame
             // the ground. Haze is the colour of the sky at the horizon and thins with height, cloud
             // and rain grey everything, and the sea is murky.
             var body = ReferenceBody;
-            float3 up = math.normalizesafe(Focus), toSun = math.normalizesafe((float3)Bodies[0].transform.position + Anchor - Focus);
+            float3 up = math.normalizesafe(Focus), toSun = math.normalizesafe((float3)Bodies[0].transform.position + Anchor - Focus, math.forward());
             float height = math.length(Focus) - body.radius, elevation = math.dot(up, toSun);
             float air = body.air > 0f ? math.exp(-math.max(height, 0f) / (body.radius * (Shapes.AirTop(body) - 1f) * 0.125f)) : 0f;
             float day = math.smoothstep(-0.1f, 0.25f, elevation), low = air * math.saturate(body.air) * (1f - math.smoothstep(0f, 0.4f, elevation));
